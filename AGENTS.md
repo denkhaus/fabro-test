@@ -18,8 +18,9 @@ mimo-flash prompt), and it is named as such.
 - `just up` in ../fabro refreshes image + CLI; `just workbench` runs the
   full bench. Red table = no deploy window.
 - Work-line facets run WITHOUT seeds against the central tracker
-  (project `fabro-proof` on denkhaus/work); proof items are maintained
-  by `proof-ensure` at bench time.
+  (project `fabro-proof`; its tracker is deployment detail, see the
+tracker-agnostic section); proof items are maintained
+  by `proof-ensure` at bench time, through `fabro work`.
 - The bench refuses a non-local `FABRO_SERVER` unless
   `FABRO_BENCH_ALLOW_REMOTE=1`.
 
@@ -29,6 +30,24 @@ mimo-flash prompt), and it is named as such.
 scripts/, justfile, .fabro/workflows, FACETS.md, README.md, AGENTS.md,
 opens or reuses the PR, waits for checks, squash-merges with --admin,
 resyncs main.
+
+## Tracker access is tracker-agnostic
+
+The bench reaches work items ONLY through `fabro work` against the
+bench's own server — never through a tracker's native CLI (`gh issue`
+and the like). That the tracker behind project `fabro-proof` is a
+GitHub repository is deployment detail (the project registration in
+`workbench.nu` `project-ensure`); another tracker provider must run the
+same bench unchanged. A review finding: a script that reads or writes a
+work item through anything but the facade. The one registration that
+names the provider is the exception. (`gh pr` on the bench repository
+itself is the forge of the bench code, not the tracker.)
+
+Side effect worth knowing: a write through the server invalidates the
+materialized view (ADR-0050 in ../fabro) itself; a foreign edit at the
+tracker does not, and the claim picker then grants stale items. The
+facade has no reopen verb — top a pool up with fresh items instead of
+reopening spent ones (`proof-ensure`).
 
 ## Probe staleness on contract changes
 
