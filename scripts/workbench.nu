@@ -1046,8 +1046,10 @@ def probe-run [name: string, expect: string, bench_id: string]: nothing -> recor
         # contract (the old expectation asserted the retired worker
         # self-close and read the platform's correct refusal as red).
         # Counted on REAL pebble ToolCallCompleted events, never string
-        # greps across the whole stream; the item is found by its exact
-        # fixed title (newest open match = this bench's item).
+        # greps across the whole stream; the item is the one the run was
+        # GRANTED (read off the fabro_work_next call), never a title
+        # search: the picker decides, the check follows (bench=1128-210708
+        # read the fresh target while the agent held a retired one).
         let evs = (http get --headers (auth-header) $"((server))/api/v1/runs/($run_id)/events?limit=2000" | get -o data | default [])
         let completed = ($evs | where {|e|
             let pe = (pebble-event $e)
@@ -1065,7 +1067,17 @@ def probe-run [name: string, expect: string, bench_id: string]: nothing -> recor
         } else {
             false
         })
-        let newest = (do { ^gh issue list --repo denkhaus/work --state open --search '"probe-25 roundtrip item" in:title' --json number,body --jq 'sort_by(.number) | last | (.number | tostring) + " " + .body' } | complete | get stdout | str trim)
+        let grant = ($calls | where {|e| (((pebble-event $e) | get -o ToolCallCompleted | to json -r) | str contains 'fabro_work_next')} | first)
+        let granted_key = (if ($grant | is-not-empty) {
+            ((pebble-event $grant) | get -o ToolCallCompleted | get -o output | lines | first | str trim | split row ' ' | first)
+        } else {
+            ''
+        })
+        let newest = (if ($granted_key | str starts-with 'denkhaus/work#') {
+            (do { ^gh issue view ($granted_key | str replace 'denkhaus/work#' '') --repo denkhaus/work --json number,body --jq '(.number | tostring) + " " + .body' } | complete | get stdout | str trim)
+        } else {
+            ''
+        })
         let state_ok = ($newest | str contains 'marker-create') and ($newest | str contains 'marker-update')
         let roundtrip = $tools_ok and $refusal_ok and $state_ok
         return {facet: $name, ok: $roundtrip, detail: ($detail + $" | lifecycle_calls=($calls | length) close_refused=($refusal_ok) item#=($newest | split row ' ' | first) markers=($state_ok)") }
@@ -1215,6 +1227,16 @@ def probe25-target-ensure []: nothing -> nothing {
             let n = ($num | str trim)
             if ($n | into int) > 0 {
                 let _ = (do { ^gh issue close $n --repo denkhaus/work --comment 'bench hygiene: retiring the roundtrip target before refiling (the agent-side close retired with the adjudicator close authority)' } | complete)
+                # The gh close is a FOREIGN edit at the forge (ADR-0050):
+                # the server's materialized view keeps answering "open"
+                # until its own refresh, and the picker granted the retired
+                # item instead of the fresh target (bench=1128-210708:
+                # agent held #1628, target #1725). Refresh per item, the
+                # proof-ensure precedent.
+                let rf = (do { ^$FABRO work --server (server) refresh --project 'fabro-proof' --item $"denkhaus/work#($n)" } | complete)
+                if $rf.exit_code != 0 {
+                    fail $"probe25-target-ensure: the item refresh failed for denkhaus/work#($n): ($rf.stderr | str trim | str substring 0..200)"
+                }
             }
         }
     }
@@ -1223,6 +1245,15 @@ def probe25-target-ensure []: nothing -> nothing {
     } | complete)
     if $created.exit_code != 0 {
         fail $"probe25-target-ensure: gh issue create failed: ($created.stderr | str trim | str substring 0..200)"
+    }
+    # The new target is a foreign edit too: without a refresh the view
+    # does not know it, and the grant falls back to whatever it still
+    # holds as free in the lane.
+    let num = ($created.stdout | str trim | split row '/' | last | str trim)
+    let target = $"denkhaus/work#($num)"
+    let rf = (do { ^$FABRO work --server (server) refresh --project 'fabro-proof' --item $target } | complete)
+    if $rf.exit_code != 0 {
+        fail $"probe25-target-ensure: the item refresh failed for ($target): ($rf.stderr | str trim | str substring 0..200)"
     }
     print $"probe25-target-ensure: filed ($created.stdout | str trim) — p1 claim target"
 }
