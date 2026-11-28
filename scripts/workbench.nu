@@ -700,6 +700,15 @@ def probe-run [name: string, expect: string, bench_id: string]: nothing -> recor
         if $needed { retire-park $run_id }
         return {facet: $name, ok: $needed, detail: ($detail + ' kind=' + $kind) }
     }
+    if $ok and $name == 'probe-33-observation-contract' {
+        # The stage must fail FOR THE CONTRACT (ADR-0038): a failure of
+        # another cause (a sandbox, a model error) must not pass as the
+        # presence rule. The engine's message names the missing call.
+        let evs = (http get --headers (auth-header) $"((server))/api/v1/runs/($run_id)/events?limit=2000" | get -o data | default [])
+        let raw = ($evs | to json -r)
+        let named = ($raw | str contains 'but never called fabro_observation_record')
+        return {facet: $name, ok: $named, detail: ($detail + $" | contract error named=($named)")}
+    }
     if $ok and $name == 'probe-44-guard-stop' {
         # work#1277: the guard's red must STOP the run — the run ends
         # failed (the expect facet above) AND the downstream stage never
