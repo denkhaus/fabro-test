@@ -1,6 +1,6 @@
 digraph MergerDoorsProbe {
     graph [
-        goal="The merger's write door and the closing pass's verdict-flipped read over the run channel (ADR-0039 stage E, denkhaus/work#1107): the merge door's non-merger refusal, the settled-verdict queue read's record shape",
+        goal="The merge door and the closing pass's verdict-flipped read over the run channel (ADR-0039 stage E, ADR-0052): the merge door refuses a run whose workflow declares no merge grant, the settled-verdict queue read returns the record the closing pass parses",
         default_max_retries=0,
         stall_timeout="5m"
     ]

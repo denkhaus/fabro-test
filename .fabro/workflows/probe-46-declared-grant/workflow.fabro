@@ -1,0 +1,18 @@
+digraph DeclaredGrantProbe {
+    graph [
+        goal="The declared grant reaches the merge door (ADR-0052): a run whose workflow declares the merge grant passes the grant check and is refused on the missing target, not on the declaration",
+        default_max_retries=0,
+        stall_timeout="5m"
+    ]
+    start [shape=Mdiamond]
+    exit  [shape=Msquare]
+    reader [
+        label="Reader: the declared grant",
+        shape=parallelogram,
+        script="nu .fabro/workflows/probe-46-declared-grant/scripts/probe.nu",
+        timeout="120s",
+        max_retries=0
+    ]
+    start -> reader
+    reader -> exit [label="Done"]
+}

@@ -2,11 +2,13 @@
 # probe-40 (ADR-0039 stage E, denkhaus/work#1107): the merger's doors
 # over the run channel, against the live server.
 #
-#   1. THE MERGE DOOR'S AUTHZ: THIS probe run's workflow is not the
-#      merger, so `run merge <run-id>` must REFUSE with the allowlist
-#      teaching (403, the workflow-allowlist message). A probe cannot
-#      fire a happy merge — that is the merger workflow's own pass; the
-#      refusal proves the door is alive, authorizing, and teaching.
+#   1. THE MERGE DOOR'S AUTHZ: THIS probe run's workflow declares no
+#      `merge` grant, so `run merge <run-id>` must REFUSE with the
+#      declaration teaching (403: the missing `[run.grants]` block, the
+#      ADR-0052 contract — the engine knows no workflow by name). A
+#      probe cannot fire a happy merge — that is the merger workflow's
+#      own pass; the refusal proves the door is alive, authorizing, and
+#      teaching. The declared half is probe-46.
 #   2. THE SETTLED-VERDICT QUEUE READ: `run queue --field closable
 #      --verdict enabled` (the closing pass's worklist read) exits 0
 #      with the `data` record shape the closing pass parses.
@@ -34,17 +36,21 @@ def main []: nothing -> nothing {
     let sock = ($env.FABRO_SERVER? | default '')
     if ($sock | is-empty) { fail 'FABRO_SERVER is not set — the channel mount did not run' }
 
-    # 1. the merge door's authz refusal for a non-merger workflow run
-    #    (this probe). The target run id is syntactically valid; the
-    #    door refuses on the WORKFLOW allowlist before anything else.
+    # 1. the merge door's authz refusal for a run whose workflow
+    #    declares no `merge` grant (this probe). The target run id is
+    #    syntactically valid; the door refuses on the GRANT before it
+    #    reads the target.
     let merge = (door [run 'merge' '01M5844J1FDDPR0BE000000000' '--server' $sock])
     if $merge.exit_code == 0 {
-        fail 'a non-merger workflow run must NOT merge — the door refused nothing'
+        fail 'a run without the merge grant must NOT merge — the door refused nothing'
     }
-    if not ($merge.stderr | str contains 'merger') {
-        fail $"the merge refusal must teach the merger allowlist: ($merge.stderr | str trim | str substring 0..240)"
+    if not ($merge.stderr | str contains '[run.grants]') {
+        fail $"the merge refusal must teach the missing declaration: ($merge.stderr | str trim | str substring 0..240)"
     }
-    print 'merge door: the non-merger refusal teaches the allowlist'
+    if ($merge.stderr | str contains 'merger') {
+        fail $"the merge refusal still names a workflow of the fabro project: ($merge.stderr | str trim | str substring 0..240)"
+    }
+    print 'merge door: the refusal without a grant teaches the declaration'
 
     # 2. the settled-verdict queue read (the closing pass's worklist)
     let queue = (door [run 'queue' '--field' 'closable' '--verdict' 'enabled' '--workflow' 'develop' '--json' '--server' $sock])
@@ -72,5 +78,5 @@ def main []: nothing -> nothing {
     let pending = (door [run 'queue' '--verdict' 'pending' '--server' $sock])
     if $pending.exit_code == 0 { fail 'pending must refuse as a filter value — it IS the default queue' }
 
-    print 'probe-40: ok — merge authz teaching, verdict-flipped record shape, grammar refusals'
+    print 'probe-40: ok — merge refusal without a grant, verdict-flipped record shape, grammar refusals'
 }

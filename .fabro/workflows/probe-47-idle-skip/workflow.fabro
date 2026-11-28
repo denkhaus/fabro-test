@@ -1,0 +1,16 @@
+digraph IdleSkipCarrier {
+    graph [goal="The carrier of the declared fire condition (ADR-0052): a scheduled fire is skipped while the declared worklist is empty", default_max_retries=0, stall_timeout="5m"]
+    start [shape=Mdiamond]
+    exit  [shape=Msquare]
+    # Reached only when the skip fails: the platform check reads the
+    # automation's runs, so a fire here is the red of that row.
+    marker [
+        label="Marker: the idle slot fired",
+        shape=parallelogram,
+        script="echo 'probe-47 fired: the declared fire condition did not skip'",
+        timeout="30s",
+        max_retries=0
+    ]
+    start -> marker
+    marker -> exit [label="Done"]
+}

@@ -1,0 +1,17 @@
+_version = 1
+
+[workflow]
+graph = "workflow.fabro"
+
+# probe-47 (ADR-0052, denkhaus/work#1716 step 2): the carrier of the
+# declared fire condition for the workbench's platform check "a declared
+# fire condition skips an idle slot". The check points a scratch
+# automation at this workflow; this declaration is the whole facet —
+# the scheduler skips the slot because the worklist is empty by
+# construction (no run of this workflow ever carries a `refused`
+# verdict on `closable`). The workflow is never meant to run.
+[[schedule.when_empty]]
+kind = "run_queue"
+field = "closable"
+verdict = "refused"
+workflow = "probe-47-idle-skip"

@@ -155,10 +155,11 @@ const PROBES = [
     [probe-39-adjudicator-reads succeeded]
     # probe-40 (ADR-0039 stage E, denkhaus/work#1107): the merger's
     # write door and the closing pass's verdict-flipped read over the
-    # run channel — the merge door REFUSES this probe's non-merger
-    # workflow with the allowlist teaching (the happy merge is the
-    # merger workflow's own pass, not a probe's), the settled-verdict
-    # queue read returns the record the closing pass parses, and the
+    # run channel — the merge door REFUSES this probe's run because its
+    # workflow declares no merge grant (ADR-0052: the teaching names the
+    # missing [run.grants] declaration and no workflow name; probe-46
+    # is the declared half), the settled-verdict queue read returns the
+    # record the closing pass parses, and the
     # grammar legs refuse teaching (bogus verdict; pending is the
     # default queue, never a filter).
     # Window note: the merge verb and the verdict filter need the
@@ -197,6 +198,14 @@ const PROBES = [
     # after the red guard — the sprint-85 develop misfire, pinned red
     # first in this repo before the attribute landed.
     [probe-44-guard-stop failed]
+    # probe-46 (ADR-0052, denkhaus/work#1716 step 3): the declared half
+    # of the merge door's authorization. The probe's workflow declares
+    # the merge grant in [run.grants]; the door lets the run past the
+    # grant check and refuses on the target (a run id that does not
+    # exist), so nothing merges. The refusal must not be the grant
+    # teaching — the door reads the declaration, never the workflow's
+    # name. probe-40 carries the other half (no declaration: refused).
+    [probe-46-declared-grant succeeded]
 ]
 
 # Retire a confirmed expected park (user directive 2026-11-14): a green
@@ -267,6 +276,23 @@ def hitl-answer [run_id: string]: nothing -> bool {
         sleep 1sec
     }
     false
+}
+
+# The skip reason the scheduler recorded on the scratch automation's
+# schedule trigger, polled until the deadline (the declared fire
+# condition check of platform-checks).
+def idle-skip-reason [deadline: datetime]: nothing -> string {
+    mut skip_reason = 'no slot within 150s'
+    while (date now) < $deadline {
+        sleep 10sec
+        let after = (http get --headers (auth-header) $"((server))/api/v1/automations/bench-idle-probe")
+        let skip = ($after | get triggers | where type == 'schedule' | first | get -o skip | default null)
+        if $skip != null {
+            $skip_reason = ($skip | get -o reason | default 'unknown')
+            break
+        }
+    }
+    $skip_reason
 }
 
 def platform-checks []: nothing -> list<record> {
@@ -361,6 +387,40 @@ def platform-checks []: nothing -> list<record> {
 
     # The cutover's CLI facade (fabro-cc1b): the host scripts leave `.seeds`
     # only after these verbs prove themselves on the bench's own items.
+    # A declared fire condition skips an idle slot (ADR-0052,
+    # denkhaus/work#1716 step 2). The scratch automation points at
+    # probe-47-idle-skip, whose definition declares a worklist that is
+    # empty by construction. The scheduler must record the skip on the
+    # schedule trigger (reason worklist_empty) and create no run. A run
+    # of the scratch automation is the red: the slot fired. The scratch
+    # automation is deleted again either way.
+    let idle = (do {
+        let existing = (http get --headers (auth-header) $"((server))/api/v1/automations" | get data | get id)
+        if ('bench-idle-probe' in $existing) {
+            let stale = (http get --headers (auth-header) $"((server))/api/v1/automations/bench-idle-probe")
+            let stale_headers = ((auth-header) | merge {"If-Match": $"\"($stale.revision)\""})
+            let _ = (do -i { http delete --headers $stale_headers $"((server))/api/v1/automations/bench-idle-probe" })
+        }
+        let _ = (http post --headers (auth-header) -t 'application/json'
+            $"((server))/api/v1/automations"
+            ({id: 'bench-idle-probe', name: 'bench-idle-probe', environment_id: 'toolchain',
+              work_project: 'fabro-proof',
+              target: {kind: 'git', repo: 'denkhaus/fabro-test', branch: 'main'}, workflow: 'probe-47-idle-skip',
+              on_overlap: 'skip',
+              triggers: [{type: 'schedule', id: 'schedule', enabled: true, expression: '* * * * *'}]} | to json -r))
+        let skip_reason = (idle-skip-reason ((date now) + 150sec))
+        let fired = (http get --headers (auth-header) $"((server))/api/v1/automations/bench-idle-probe/runs" | get -o data | default [] | length)
+        let last = (http get --headers (auth-header) $"((server))/api/v1/automations/bench-idle-probe")
+        let delete_headers = ((auth-header) | merge {"If-Match": $"\"($last.revision)\""})
+        let _ = (do -i { http delete --headers $delete_headers $"((server))/api/v1/automations/bench-idle-probe" })
+        {skip_reason: $skip_reason, fired: $fired}
+    })
+    $rows = ($rows | append {
+        facet:  'P1 a declared fire condition skips an idle slot'
+        ok:     (($idle.skip_reason == 'worklist_empty') and ($idle.fired == 0))
+        detail: ($"skip reason: ($idle.skip_reason), runs created by the scratch automation: ($idle.fired)")
+    })
+
     $rows = ($rows | append (work-cli-checks))
     $rows
 }
