@@ -1,0 +1,21 @@
+_version = 1
+
+[workflow]
+graph = "workflow.fabro"
+
+# The bench toolchain environment, repo-declared (ADR-0042, the fabro
+# line's develop pattern): the engine cooks this image at run init from
+# the checkout — .fabro/Dockerfile carries nushell 0.116.1 for the
+# pure-nu probe scripts (the 2026-09-27 port). The build declaration
+# overrides the server catalog entry of the same id layer by layer.
+[environments.toolchain]
+provider = "docker"
+
+[environments.toolchain.image]
+dockerfile = { path = "../../Dockerfile" }
+
+# The engine door this workflow's runs may use (ADR-0052): the merge
+# door. A bench ceiling for the probe-46 facet ONLY — the probe drives
+# the door with a target run id that does not exist, so nothing merges.
+[run.grants]
+merge = true
