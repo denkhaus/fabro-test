@@ -1073,14 +1073,18 @@ def probe-run [name: string, expect: string, bench_id: string]: nothing -> recor
         } else {
             ''
         })
-        let newest = (if ($granted_key | str starts-with 'denkhaus/work#') {
-            (do { ^gh issue view ($granted_key | str replace 'denkhaus/work#' '') --repo denkhaus/work --json number,body --jq '(.number | tostring) + " " + .body' } | complete | get stdout | str trim)
-        } else {
+        # The granted item's body through the facade — tracker-agnostic:
+        # the key is opaque, the tracker behind the project is deployment
+        # detail (user directive 2026-11-28).
+        let granted_body = (if ($granted_key | is-empty) {
             ''
+        } else {
+            let shown = (do { ^$FABRO work --server (server) show --project fabro-proof $granted_key --json } | complete)
+            if $shown.exit_code != 0 { '' } else { ($shown.stdout | from json | get -o body | default '') }
         })
-        let state_ok = ($newest | str contains 'marker-create') and ($newest | str contains 'marker-update')
+        let state_ok = ($granted_body | str contains 'marker-create') and ($granted_body | str contains 'marker-update')
         let roundtrip = $tools_ok and $refusal_ok and $state_ok
-        return {facet: $name, ok: $roundtrip, detail: ($detail + $" | lifecycle_calls=($calls | length) close_refused=($refusal_ok) item#=($newest | split row ' ' | first) markers=($state_ok)") }
+        return {facet: $name, ok: $roundtrip, detail: ($detail + $" | lifecycle_calls=($calls | length) close_refused=($refusal_ok) item=($granted_key) markers=($state_ok)") }
     }
     {facet: $name, ok: $ok, detail: $detail}
 }
@@ -1094,8 +1098,8 @@ def probe-run [name: string, expect: string, bench_id: string]: nothing -> recor
 # items live on denkhaus/work, including proof items. Idempotent, no seeds:
 # (1) register project fabro-proof on the server (PUT upsert; targetRepo
 #     denkhaus/fabro-test is the manual-run resolution fallback),
-# (2) ensure the two marked proof items are open (host gh; reopen if a
-#     bench run left them closed),
+# (2) ensure the proof pool holds open items (through `fabro work`; filed
+#     fresh when a bench run left the pool short — tracker-agnostic),
 # (3) report live claims — a stuck claim from a crashed run shrinks the
 #     claimable pool; released by the 30-min orphan arm if the API path
 #     cannot (fabro-9166). Logged, never fatal: the pool has two items.
@@ -1172,28 +1176,46 @@ EOF'
 
 def proof-ensure []: nothing -> nothing {
     project-ensure
-    for n in [3 4] {
-        let st = (do { ^gh issue view $n --repo denkhaus/work --json state --jq state } | complete | get stdout | str trim)
-        if $st == 'CLOSED' {
-            let re = (do { ^gh issue reopen $n --repo denkhaus/work } | complete)
-            if $re.exit_code == 0 { print $"proof-ensure: reopened denkhaus/work#($n)" }
+    # TRACKER-AGNOSTIC (user directive 2026-11-28): the bench touches work
+    # items ONLY through `fabro work` against the bench's own server,
+    # never through a tracker's native CLI. That the tracker is a GitHub
+    # repository is deployment detail; another provider must run the same
+    # bench. Side effect worth having: every write is the server's own,
+    # so the materialized view (ADR-0050) invalidates itself and the
+    # per-item refresh the gh edits needed is gone.
+    # The claim probes need open items in the proof lane. The facade has
+    # no reopen verb, so a short pool is topped up with fresh marked
+    # items instead of reopening spent ones. Idempotent on the open list.
+    const PROOF_POOL = 2
+    const PROOF_TITLE = '[proof] bench claim-release item'
+    const PROOF_BODY = 'Proof item: a free claim target of the proof lane, maintained by the bench (workbench.nu proof-ensure).'
+    mut open = 0
+    let listed = (do { ^$FABRO work --server (server) list --project 'fabro-proof' --lane proof --json --limit 100 } | complete)
+    if $listed.exit_code != 0 {
+        fail $"proof-ensure: the open proof list failed: ($listed.stderr | str trim | str substring 0..200)"
+    }
+    mut keys = []
+    for item in ($listed.stdout | from json | get -o data | default []) {
+        if (($item | get -o title | default '') | str starts-with $PROOF_TITLE) {
+            $open = ($open + 1)
+            $keys = ($keys | append ($item | get -o itemKey | default ''))
         }
     }
-    # The gh edits above are FOREIGN edits at the forge (ADR-0050):
-    # they bypass the server-side invalidation, so the materialized
-    # view would answer stale/empty — probe-39's precondition read
-    # exactly that empty on 2026-11-22 while the forge held nine open
-    # items. Refresh SURGICALLY per item (the whole-universe refresh
-    # overruns the server's 30s request budget — the 21:54 drive died
-    # on it): the radius/comments legs read the first open item, and
-    # #3 is guaranteed open by the reopens above.
-    for n in [3 4] {
-        let rf = (do { ^$FABRO work --server (server) refresh --project 'fabro-proof' --item $"denkhaus/work#($n)" } | complete)
-        if $rf.exit_code != 0 {
-            print -e $"proof-ensure: the item refresh failed for denkhaus/work#($n): ($rf.stderr | str trim | str substring 0..200)"
-            exit 1
+    mut filed = 0
+    while $open < $PROOF_POOL {
+        let n = ($open + 1)
+        let created = (do { ^$FABRO work --server (server) create --project 'fabro-proof' --title $PROOF_TITLE --body $PROOF_BODY --lane proof --json } | complete)
+        if $created.exit_code != 0 {
+            fail $"proof-ensure: filing proof item ($n) failed: ($created.stderr | str trim | str substring 0..200)"
         }
+        $keys = ($keys | append ($created.stdout | from json | get -o itemKey | default ''))
+        $open = ($open + 1)
+        $filed = ($filed + 1)
+        # The immediate fetch right after a create can answer before the
+        # tracker lists the new issue (measured on the central tracker):
+        # the create's own answer is the key, nothing re-reads here.
     }
+    print $"proof-ensure: ($open) open proof item\(s\) in the pool, ($filed) filed: ($keys | str join ', ')"
     let claims = (try { http get --headers (auth-header) $"(server)/api/v1/projects/fabro-proof/claims" } catch {|err| {data: []} })
     let live = ($claims | get -o data | default [] | length)
     if $live > 0 {
@@ -1212,50 +1234,42 @@ def proof-ensure []: nothing -> nothing {
 # does not race the sibling probe.
 def probe25-target-ensure []: nothing -> nothing {
     project-ensure
-    # Retire the previous rounds' items first: since the close authority
-    # moved to the adjudicator alone (ADR-0039 stage E), the probe's
-    # agent can no longer close what it claimed — open roundtrip items
-    # ACCUMULATE, and the picker granted a stale one instead of the
-    # fresh target (bench=1110-150155: agent held #1120, target #1250).
-    # The bench owns these items through gh; closing them here is the
-    # bench's own hygiene, not a run-tool close.
-    let stale = (do {
-        ^gh issue list --repo denkhaus/work --state open --search '"probe-25 roundtrip item" in:title' --json number --jq '.[].number'
-    } | complete)
-    if $stale.exit_code == 0 {
-        for num in ($stale.stdout | lines | where {|line| ($line | str trim) != '' }) {
-            let n = ($num | str trim)
-            if ($n | into int) > 0 {
-                let _ = (do { ^gh issue close $n --repo denkhaus/work --comment 'bench hygiene: retiring the roundtrip target before refiling (the agent-side close retired with the adjudicator close authority)' } | complete)
-                # The gh close is a FOREIGN edit at the forge (ADR-0050):
-                # the server's materialized view keeps answering "open"
-                # until its own refresh, and the picker granted the retired
-                # item instead of the fresh target (bench=1128-210708:
-                # agent held #1628, target #1725). Refresh per item, the
-                # proof-ensure precedent.
-                let rf = (do { ^$FABRO work --server (server) refresh --project 'fabro-proof' --item $"denkhaus/work#($n)" } | complete)
-                if $rf.exit_code != 0 {
-                    fail $"probe25-target-ensure: the item refresh failed for denkhaus/work#($n): ($rf.stderr | str trim | str substring 0..200)"
-                }
-            }
+    # TRACKER-AGNOSTIC (user directive 2026-11-28): every tracker access
+    # rides `fabro work` against the bench server. The gh edits this
+    # function used to make were FOREIGN edits at the forge (ADR-0050):
+    # the materialized view kept answering "open" for a retired item and
+    # the picker granted it instead of the fresh target (bench=1128-210708:
+    # the agent held a retired item, the marker check read the fresh one).
+    # Own writes through the server invalidate themselves — no refresh.
+    const TITLE = 'probe-25 roundtrip item'
+    const BODY = 'Roundtrip body: created by the bench probe. marker-create'
+    const REASON = 'bench hygiene: retiring the roundtrip target before refiling (the agent-side close retired with the adjudicator close authority)'
+    # Retire the previous rounds' open items first: the probe agent cannot
+    # close what it claimed (ADR-0039 stage E), so open roundtrip items
+    # would accumulate and the picker would grant a stale one.
+    let stale = (do { ^$FABRO work --server (server) list --project fabro-proof --lane proof --json --limit 100 --query roundtrip } | complete)
+    if $stale.exit_code != 0 {
+        fail $"probe25-target-ensure: the open roundtrip list failed: ($stale.stderr | str trim | str substring 0..200)"
+    }
+    for item in ($stale.stdout | from json | get -o data | default []) {
+        let key = ($item | get -o itemKey | default '')
+        if ($key | is-empty) or (($item | get -o state | default '') != 'open') or (($item | get -o title | default '') != $TITLE) { continue }
+        let closed = (do { ^$FABRO work --server (server) close --project fabro-proof --reason $REASON $key --force } | complete)
+        if $closed.exit_code != 0 {
+            fail $"probe25-target-ensure: retiring ($key) failed: ($closed.stderr | str trim | str substring 0..200)"
         }
     }
-    let created = (do {
-        ^gh issue create --repo denkhaus/work --title 'probe-25 roundtrip item' --body 'Roundtrip body: created by the bench probe. marker-create' --label 'project:fabro-proof' --label 'lane:proof' --label 'prio:p1'
-    } | complete)
+    # A new p1 item per run: the only free prio:p1 item of the lane, so
+    # the grant is deterministic (facet 23 released its claim earlier).
+    let created = (do { ^$FABRO work --server (server) create --project fabro-proof --title $TITLE --body $BODY --lane proof --priority 1 --json } | complete)
     if $created.exit_code != 0 {
-        fail $"probe25-target-ensure: gh issue create failed: ($created.stderr | str trim | str substring 0..200)"
+        fail $"probe25-target-ensure: filing the roundtrip target failed: ($created.stderr | str trim | str substring 0..200)"
     }
-    # The new target is a foreign edit too: without a refresh the view
-    # does not know it, and the grant falls back to whatever it still
-    # holds as free in the lane.
-    let num = ($created.stdout | str trim | split row '/' | last | str trim)
-    let target = $"denkhaus/work#($num)"
-    let rf = (do { ^$FABRO work --server (server) refresh --project 'fabro-proof' --item $target } | complete)
-    if $rf.exit_code != 0 {
-        fail $"probe25-target-ensure: the item refresh failed for ($target): ($rf.stderr | str trim | str substring 0..200)"
+    let target_key = ($created.stdout | from json | get -o itemKey | default '')
+    if ($target_key | is-empty) {
+        fail $"probe25-target-ensure: the create answer carries no item key: ($created.stdout | str trim | str substring 0..200)"
     }
-    print $"probe25-target-ensure: filed ($created.stdout | str trim) — p1 claim target"
+    print $"probe25-target-ensure: filed ($target_key) — p1 claim target"
 }
 
 def seed-ensure []: nothing -> nothing {
