@@ -1069,7 +1069,7 @@ def probe-run [name: string, expect: string, bench_id: string]: nothing -> recor
         })
         let grant = ($calls | where {|e| (((pebble-event $e) | get -o ToolCallCompleted | to json -r) | str contains 'fabro_work_next')} | first)
         let granted_key = (if ($grant | is-not-empty) {
-            ((pebble-event $grant) | get -o ToolCallCompleted | get -o output | lines | first | str trim | split row ' ' | first)
+            ((pebble-event $grant) | get -o ToolCallCompleted | get -o output | lines | first | str trim | split row ' ' | get 1)
         } else {
             ''
         })
