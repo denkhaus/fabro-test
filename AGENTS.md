@@ -31,6 +31,11 @@ scripts/, justfile, .fabro/workflows, FACETS.md, README.md, AGENTS.md,
 opens or reuses the PR, waits for checks, squash-merges with --admin,
 resyncs main.
 
+A probe run reads its scripts, prompts and workflow definition from
+`origin/main`, never from the working tree: LAND first, then drive.
+Driving an unlanded edit runs the previous version and reports its
+result (2026-11-29: probe-40 read as red while the tree held the fix).
+
 ## Tracker access is tracker-agnostic
 
 The bench reaches work items ONLY through `fabro work` against the
