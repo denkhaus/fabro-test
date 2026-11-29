@@ -1,0 +1,22 @@
+digraph JsDepsProbe {
+    graph [
+        goal="The JS workspace is installed at run start (denkhaus/work#1336): the run prepare step ran bun install before the first stage, so node_modules is present",
+        default_max_retries=0,
+        stall_timeout="15m"
+    ]
+    # The stage script is inline and POSIX sh (command stages execute
+    # through bash; nothing of this repository is in the workspace). Every
+    # path rides a shell variable: a bare whitespace token with a slash
+    # is a file reference the bundler resolves against THIS repository.
+    start [shape=Mdiamond]
+    exit  [shape=Msquare]
+    check [
+        label="Check: node_modules present at stage start",
+        shape=parallelogram,
+        script="web=apps/fabro-web/node_modules; client=lib/packages/fabro-api-client/node_modules; if test -d $web && test -d $client && test -x $web/.bin/tsc; then echo 'probe-54: ok — node_modules present at stage start, installed by the prepare step'; else echo 'probe-54: RED — node_modules absent at stage start; the prepare step did not run or did not install'; ls -d $web $client 2>&1; exit 1; fi",
+        timeout="120s",
+        max_retries=0
+    ]
+    start -> check
+    check -> exit [label="Done"]
+}
