@@ -1,0 +1,33 @@
+digraph Probe55RunSelfDiff {
+    graph [
+        goal="A run reads its own run diff: the run-self read scope grants fabro_run_diffs for the calling run and refuses another run's diffs with the supervisor-capability teaching",
+        default_max_retries=0,
+        max_node_visits=6,
+        stall_timeout="5m"
+    ]
+    start [shape=Mdiamond]
+    exit  [shape=Msquare]
+
+    seed [
+        label="seed: checkpoint payload",
+        shape=parallelogram,
+        script="nu .fabro/workflows/probe-55-run-self-diff/scripts/seed.nu",
+        timeout="60s",
+        max_retries=0
+    ]
+    reader [
+        label="Reader: own diff granted, foreign refused",
+        prompt="@prompts/reader.md",
+        output_schema="@schemas/reader-output.schema.json",
+        output_retries=2,
+        max_visits=4,
+        retry_policy="standard",
+        x.observations="required",
+        x.fabro_tools="fabro_run_diffs,fabro_observation_record",
+        x.tools="read_file"
+    ]
+
+    start -> seed -> reader
+    reader -> exit [label="Done"]
+    reader -> exit [label="Failed", condition="outcome=failed"]
+}

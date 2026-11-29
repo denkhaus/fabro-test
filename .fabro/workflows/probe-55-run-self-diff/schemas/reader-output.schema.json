@@ -1,0 +1,26 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "probe-55 run-self diff routing output",
+  "description": "Routing contract for the run-self diff probe: the agent reports whether its own run's diff inventory was granted and another run's was refused. The bench cross-checks the run events for the two fabro_run_diffs calls and the observation record.",
+  "type": "object",
+  "required": [
+    "outcome",
+    "preferred_next_label"
+  ],
+  "properties": {
+    "outcome": {
+      "type": "string"
+    },
+    "preferred_next_label": {
+      "type": "string",
+      "enum": [
+        "Done",
+        "Failed"
+      ]
+    },
+    "failure_reason": {
+      "type": "string"
+    }
+  },
+  "additionalProperties": true
+}

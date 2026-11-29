@@ -206,6 +206,54 @@ const PROBES = [
     # teaching — the door reads the declaration, never the workflow's
     # name. probe-40 carries the other half (no declaration: refused).
     [probe-46-declared-grant succeeded]
+    # probe-48 (denkhaus/work#1775, fabro PR #737): the THREE observation
+    # categories — painpoint, note and the new deferred — record through
+    # the script-stage door and the feed serves each by name. The
+    # workbench post-check of this probe also asserts the per-category
+    # counts on the run (facet 49).
+    [probe-48-observation-categories succeeded]
+    # probe-52 (denkhaus/work#1778, the adjudicator batch): the create
+    # half of the facet — the probe's own stage node carries
+    # x.batch_size=2, so an admitted run proves the engine vocabulary
+    # accepts the attribute (an unknown x.* refuses the create). The
+    # zero refusal is the platform check `P1 the engine vocabulary
+    # accepts x.batch_size`; the cut itself is fabro's fast-path smoke.
+    [probe-52-batch-size succeeded]
+    # probe-53 (fabro PR #751): the TypeScript client is regenerated
+    # in-run — bun install, bun run generate, bun run typecheck in the
+    # client package reproduce the committed client (one named stale
+    # file is a visible yellow note, KNOWN_STALE). CROSS-REPO: the run
+    # targets the fabro repository (CROSS_TARGETS below); the stage
+    # prints a KNOWN-STALE marker the post-check carries into the row.
+    [probe-53-client-regen succeeded]
+    # probe-54 (fabro PR #752, denkhaus/work#1336): the JS workspace is
+    # installed at run start — the run prepare step (bun install
+    # --frozen-lockfile, the step the develop workflow declares) ran
+    # before the first stage: node_modules is present at stage start.
+    # CROSS-REPO, like probe-53.
+    [probe-54-js-deps succeeded]
+    # probe-55 (denkhaus/work#1760): the run-self read scope on the
+    # diff doors — a stage holding fabro_run_diffs reads ITS OWN run's
+    # checkpoint diff (the reviewer seat's case; before the change the
+    # door answered worker_supervisor_scope_required) and is refused
+    # with the supervisor-capability teaching when it names another
+    # run. The post-check reads the real pebble ToolCallCompleted
+    # events (one granted, one refused) and the observation record.
+    [probe-55-run-self-diff succeeded]
+]
+
+# Cross-repo probes (facets 53/54): the name -> run target the create
+# gets via --target. These probes need files that exist only in the
+# fabro repository (the client package, the bun workspace lockfile);
+# the checkout a stage sees is the run target, so the workflow of THIS
+# repository runs against denkhaus/fabro. Their stage scripts are inline
+# in the graph (the workspace holds nothing of this repository) and
+# their workflows leave [run.run_branch] at its default (push = false) —
+# nothing is pushed to the fabro repository.
+const CROSS_TARGETS = [
+    [name target];
+    [probe-53-client-regen 'denkhaus/fabro@denkhaus']
+    [probe-54-js-deps 'denkhaus/fabro@denkhaus']
 ]
 
 # Retire a confirmed expected park (user directive 2026-11-14): a green
@@ -421,7 +469,35 @@ def platform-checks []: nothing -> list<record> {
         detail: ($"skip reason: ($idle.skip_reason), runs created by the scratch automation: ($idle.fired)")
     })
 
+    # The engine vocabulary accepts x.batch_size (denkhaus/work#1778,
+    # the adjudicator batch) — see batch-size-check.
+    $rows = ($rows | append (batch-size-check))
+
     $rows = ($rows | append (work-cli-checks))
+    $rows = ($rows | append (lane-pin-checks))
+    $rows
+}
+
+# The lane pins (facets 56 and 57): two fabro lane contracts live in PURE
+# nu functions of the fabro repository, which no run sandbox holds (a
+# probe run checks out THIS repository). scripts/lane-pins.nu drives the
+# real functions on the bench host against the fabro SIBLING checkout
+# (../fabro — the one `just up` builds image + CLI from) with the bench's
+# own fixtures. This is a HOST-TREE pin: it proves the checkout the
+# window deploys from, not the deployed server; the remainders are named
+# in the FACETS rows. The script path is parse-time constant like the
+# repo sibling it resolves internally.
+def lane-pin-checks []: nothing -> list<record> {
+    const PINS = (path self | path dirname | path join 'lane-pins.nu')
+    mut rows = []
+    for facet in ['inherited-red' 'stat-map-brief'] {
+        let run = (do { ^nu $PINS $facet } | complete)
+        $rows = ($rows | append {
+            facet:  $"lane pin: ($facet)"
+            ok:     ($run.exit_code == 0)
+            detail: ($"exit=($run.exit_code)" + (if $run.exit_code == 0 { '' } else { ' ' + (($run.stdout + $run.stderr) | lines | last | default '' | str substring 0..200) }))
+        })
+    }
     $rows
 }
 
@@ -435,6 +511,30 @@ def platform-checks []: nothing -> list<record> {
 # created in this run and closed in this run, so the loop's queue never sees
 # them. Bodies travel through stdin on purpose: a real item body must never
 # be spelled onto a shell command line.
+# The engine vocabulary accepts x.batch_size (denkhaus/work#1778, the
+# adjudicator batch): the attribute the adjudicate node declares must be
+# a KNOWN x.* name (an unknown one refuses the create, fabro-70af) and a
+# zero value must be refused. Validated through the bench SERVER's own
+# binary — the engine that admits every run — not the host CLI (docker
+# exec is the honest reader of what the image carries, the
+# nu-version row's precedent; the stack is local by bench design). The
+# two graphs travel on stdin: no file of this repository has to exist
+# inside the container. The create half of the facet is
+# probe-52-batch-size; the cut itself is fabro's fast-path smoke.
+def batch-size-check []: nothing -> record {
+    const ADMITTED = 'digraph Admitted { graph [goal="g", default_max_retries=0, stall_timeout="5m"] start [shape=Mdiamond] exit [shape=Msquare] n [shape=parallelogram, script="true", timeout="30s", max_retries=0, x.batch_size=2] start -> n n -> exit [label="Done"] }'
+    const ZERO = 'digraph Zero { graph [goal="g", default_max_retries=0, stall_timeout="5m"] start [shape=Mdiamond] exit [shape=Msquare] n [shape=parallelogram, script="true", timeout="30s", max_retries=0, x.batch_size=0] start -> n n -> exit [label="Done"] }'
+    const IN_SERVER = 'cat > /tmp/bench-batch-size.fabro && fabro validate /tmp/bench-batch-size.fabro; rc=$?; rm -f /tmp/bench-batch-size.fabro; exit $rc'
+    let admitted = (do { $ADMITTED | ^docker exec -i fabro-lokal sh -c $IN_SERVER } | complete)
+    let zero = (do { $ZERO | ^docker exec -i fabro-lokal sh -c $IN_SERVER } | complete)
+    let zero_named = ($zero.stderr | str contains 'batch_size_positive')
+    {
+        facet:  'P1 the engine vocabulary accepts x.batch_size'
+        ok:     (($admitted.exit_code == 0) and ($zero.exit_code != 0) and $zero_named)
+        detail: $"admitted graph rc=(($admitted.exit_code)); zero graph rc=(($zero.exit_code)), refusal names batch_size_positive=($zero_named)"
+    }
+}
+
 def work-cli-checks []: nothing -> list<record> {
     mut rows = []
     # A facet that exercises a NEW verb resolves FABRO_BIN first (run-mini
@@ -533,6 +633,50 @@ def work-cli-checks []: nothing -> list<record> {
         }
     }
     $rows = ($rows | append {facet: 'P4 work CLI claims', ok: $claims_ok, detail: $claims_detail})
+
+    # Two doors on ONE second item (it stays unclaimed until the force
+    # close). Both resolve FABRO_BIN like the rows above: a binary that
+    # predates the verb or the refusal reports itself.
+    let parts_body = "work-cli task-list probe\n\n- [ ] part one stays open\n- [x] part two is done"
+    let parts = ($parts_body | ^$fabro work --server (server) create --project $project --title $"work-cli task-list probe ($tag)" --body-file - --label cli-test --label $"bench=($tag)" --json | complete)
+    let parts_key = (if $parts.exit_code == 0 { $parts.stdout | from json | get -o itemKey | default '' } else { '' })
+    let parts_why = (if ($parts_key | is-empty) {
+        $"create failed: exit ($parts.exit_code) — ($parts.stderr | str trim | str substring 0..200)"
+    } else { '' })
+
+    # `fabro work release` (denkhaus/work#1774): the operator door that
+    # frees a claim. An item without a live claim must be REFUSED with the
+    # teaching that names the ledger — never a silent success. The
+    # positive half (a granted claim releases) is the run-end door's,
+    # driven by probe-23.
+    mut release_ok = false
+    mut release_detail = $parts_why
+    if ($parts_why | is-empty) {
+        let released = (do { ^$fabro work --server (server) release --project $project $parts_key --reason 'bench: release on an unclaimed item' } | complete)
+        let out = ($released.stderr + $released.stdout)
+        $release_ok = ($released.exit_code != 0) and ($out | str contains 'no live claim')
+        $release_detail = $"($parts_key): exit=($released.exit_code) teaching=($out | str contains 'no live claim') — ($out | str trim | str substring 0..140)"
+    }
+    $rows = ($rows | append {facet: 'P4 work CLI release refuses an unclaimed item', ok: $release_ok, detail: $release_detail})
+
+    # The close door does NOT read item text (denkhaus/work#1776, operator
+    # decision 2026-11-29): no heading or checkbox infers whether work was
+    # done; the door closes on the operator or agent verdict alone. A body
+    # with an UNCHECKED checkbox therefore closes without force, and the
+    # answer carries no `uncheckedParts`. This row exists because a facet
+    # for the retired checkbox gate was drafted the same evening — a bench
+    # proves its probes, so the probe must state the live contract.
+    mut parts_ok = false
+    mut parts_detail = $parts_why
+    if ($parts_why | is-empty) {
+        let closed = (do { ^$fabro work --server (server) close --project $project $parts_key --json --reason 'bench: a checkbox body closes on the verdict alone' } | complete)
+        let out = ($closed.stderr + $closed.stdout)
+        let no_override_field = not ($out | str contains 'uncheckedParts')
+        let no_task_refusal = not ($out | str contains 'close_task_parts_open')
+        $parts_ok = ($closed.exit_code == 0) and $no_override_field and $no_task_refusal
+        $parts_detail = $"($parts_key): exit=($closed.exit_code) uncheckedParts-absent=($no_override_field) task-refusal-absent=($no_task_refusal) — ($out | str trim | str substring 0..140)"
+    }
+    $rows = ($rows | append {facet: 'P4 work CLI close: an unchecked checkbox body closes without force (no text read, work#1776)', ok: $parts_ok, detail: $parts_detail})
     $rows
 }
 
@@ -595,14 +739,17 @@ def probe-run [name: string, expect: string, bench_id: string]: nothing -> recor
     # user directive 2026-11-22: create --title; the board shows the
     # expectation from the first render — no post-create patch window).
     let title = (if $expect == 'succeeded' { $"must-succeed: ($name)" } else if $expect == 'human_needed' { $"must-need-human: ($name)" } else { $"must-fail: ($name)" })
-    let created = (run-create [
+    # A cross-repo probe names its run target (CROSS_TARGETS); every
+    # other probe targets this repository's checkout, as before.
+    let target_args = ($CROSS_TARGETS | where name == $name | get -o target | default [] | each {|t| ['--target' $t] } | flatten)
+    let created = (run-create ([
         'create' $name
         '--title' $title
         '--label' $"bench=($bench_id)"
         '--label' $"expect=($expect)"
         '--environment' $env_id
         '--json' '--server' (server)
-    ] --what $"probe ($name)")
+    ] | append $target_args) --what $"probe ($name)")
     if $created.exit_code != 0 {
         let msg = ($created.stderr | str trim)
         # expect 'refused': admission must REJECT the graph and say why
@@ -708,6 +855,19 @@ def probe-run [name: string, expect: string, bench_id: string]: nothing -> recor
         let raw = ($evs | to json -r)
         let named = ($raw | str contains 'but never called fabro_observation_record')
         return {facet: $name, ok: $named, detail: ($detail + $" | contract error named=($named)")}
+    }
+    if $ok and $name == 'probe-53-client-regen' {
+        # The stage's verdict rides its own lines: the three commands
+        # exited 0 (the run is green), and the comparison says whether
+        # the generator reproduced the committed client byte for byte or
+        # met the ONE named stale file (FACETS row 53, KNOWN_STALE in
+        # the graph). A green run that names neither is a stage that
+        # printed nothing of the kind — never a silent pass.
+        let evs = (http get --headers (auth-header) $"((server))/api/v1/runs/($run_id)/events?limit=2000" | get -o data | default [])
+        let raw = ($evs | to json -r)
+        let clean = ($raw | str contains 'probe-53: ok — the generator reproduces the committed client')
+        let stale = ($raw | str contains 'KNOWN-STALE')
+        return {facet: $name, ok: ($clean or $stale), detail: ($detail + $" | client clean=($clean) known_stale=($stale)")}
     }
     if $ok and $name == 'probe-44-guard-stop' {
         # work#1277: the guard's red must STOP the run — the run ends
@@ -994,6 +1154,24 @@ def probe-run [name: string, expect: string, bench_id: string]: nothing -> recor
         let ok37 = (($records | length) == 1) and $payload_ok and $fold_ok
         return {facet: $name, ok: $ok37, detail: ($detail + $" | records=(($records | length)) payload=($payload_ok) fold=($fold_ok)") }
     }
+    if $ok and $name == 'probe-48-observation-categories' {
+        # The per-category counts on the wire (fabro PR #730, the runs list
+        # columns): the run recorded one painpoint, one note and one
+        # deferred record; the run's counts must say so per category. A
+        # category the count does not know reads as a missing column —
+        # the script cannot read these through the CLI, so the wire read
+        # lives here.
+        let run = (http get --headers (auth-header) $"((server))/api/v1/runs/($run_id)")
+        let counts = ($run | get -o observation_counts | default {})
+        let per = {|category|
+            $counts | get -o $category | default {} | get -o total | default (-1)
+        }
+        let want = {painpoints: 1, notes: 1, deferred: 1}
+        let got = {painpoints: (do $per painpoints), notes: (do $per notes), deferred: (do $per deferred)}
+        let total = ($counts | get -o total | default (-1))
+        let ok48 = ($got == $want) and ($total == 3)
+        return {facet: $name, ok: $ok48, detail: ($detail + $" | counts=($got | to json -r) total=($total), wanted ($want | to json -r) total=3") }
+    }
     if $ok and $name == 'probe-16-hosthook' {
         # The host hook (sandbox = false) must have read a context file with
         # a non-empty run id. Its exit code shows up in the run's hook notes
@@ -1020,6 +1198,43 @@ def probe-run [name: string, expect: string, bench_id: string]: nothing -> recor
         let released = ($evs | where {|e| (($e | get -o item.record.kind | default '') == 'work.released')} | length)
         let roundtrip = ($claimed > 0) and ($released > 0)
         return {facet: $name, ok: $roundtrip, detail: ($detail + $" | work.claimed=($claimed) work.released=($released)") }
+    }
+    if $ok and $name == 'probe-55-run-self-diff' {
+        # work#1760: the run-self read scope on the diff doors. Counted
+        # on REAL pebble ToolCallCompleted events, never a string grep
+        # across the stream (the prompt names the teaching words
+        # itself). Three surfaces must agree: the own-run
+        # fabro_run_diffs call granted (not an error, its answer names
+        # the seed checkpoint), the foreign-run call refused with the
+        # supervisor-capability teaching (the cross-run refusal; the
+        # retired worker_supervisor_scope_required text says "this door
+        # requires" and must not come back; a stage backend carries no
+        # client-side run-scope pin, so that bail is a shape change
+        # too), and the observation record. The foreign call stops at
+        # the FIRST of its three reads (the platform-records door,
+        # RequireWorkerRunScoped), so the asserted text is that door's
+        # "reading another run needs the supervisor capability".
+        let evs = (http get --headers (auth-header) $"((server))/api/v1/runs/($run_id)/events?limit=2000" | get -o data | default [])
+        let diffs = ($evs | where {|e|
+            let pe = (pebble-event $e)
+            (($pe | describe | str starts-with 'record') and ($pe.ToolCallCompleted? != null)
+                and (((($pe | get -o ToolCallCompleted) | to json -r) | str contains 'fabro_run_diffs')))
+        } | each {|e| pebble-event $e | get -o ToolCallCompleted })
+        let granted = ($diffs | where {|c| not ($c.is_error? | default false) })
+        let refused = ($diffs | where {|c| ($c.is_error? | default false) })
+        let grant_ok = ($granted | any {|c|
+            let out = ($c | get -o output | default '')
+            (($out | str contains 'diff record(s) on run') and ($out | str contains 'checkpoint seed'))
+        })
+        let refusal_ok = ($refused | any {|c|
+            let out = ($c | to json -r)
+            (($out | str contains 'supervisor capability') and (not ($out | str contains 'this door requires')) and (not ($out | str contains 'outside this tool session')))
+        })
+        let records = ($evs | where {|e| (($e | get -o item.record.kind | default '') == 'observation.recorded')})
+        let entry = ($records | first | get -o item.record | default {})
+        let record_ok = (($records | length) > 0) and (($entry | get -o category | default '') == 'note') and (($entry | get -o text | default '') == 'probe-55 own diff granted, foreign diff refused')
+        let ok55 = $grant_ok and $refusal_ok and $record_ok
+        return {facet: $name, ok: $ok55, detail: ($detail + $" | granted=($grant_ok) refused=($refusal_ok) record=($record_ok) diffs_calls=(($diffs | length))")}
     }
     if $ok and $name == 'probe-24-tool-error-wrap' {
         # c98c seam (fabro-6041): the agent forced two failing run-tool

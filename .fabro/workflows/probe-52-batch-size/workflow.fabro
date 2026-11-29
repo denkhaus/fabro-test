@@ -1,0 +1,19 @@
+digraph BatchSizeProbe {
+    graph [
+        goal="The x.batch_size node attribute is part of the engine vocabulary (denkhaus/work#1778): a graph carrying it is admitted and runs; a zero value is refused",
+        default_max_retries=0,
+        stall_timeout="5m"
+    ]
+    start [shape=Mdiamond]
+    exit  [shape=Msquare]
+    reader [
+        label="Reader: the batch attribute is admitted",
+        shape=parallelogram,
+        script="nu .fabro/workflows/probe-52-batch-size/scripts/probe.nu",
+        timeout="120s",
+        max_retries=0,
+        x.batch_size=2
+    ]
+    start -> reader
+    reader -> exit [label="Done"]
+}
