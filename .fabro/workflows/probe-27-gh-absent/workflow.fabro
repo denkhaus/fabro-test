@@ -5,7 +5,7 @@ digraph Probe27GhAbsent {
     check [
         label="Check: gh absent in the sandbox",
         shape=parallelogram,
-        script="command -v gh >/dev/null 2>&1 && { echo 'gh IS present - the ADR-0019 property flipped; the fail-open arms in dup-run-check/prompt-lint become dead code'; exit 1; } || { echo 'gh absent (ADR-0019)'; exit 0; }",
+        script="command -v gh >/dev/null 2>&1 && { echo 'gh IS present - the ADR-0019 property flipped; the fail-open arms in the dup-run-check and prompt-lint scripts become dead code'; exit 1; } || { echo 'gh absent (ADR-0019)'; exit 0; }",
         timeout="30s",
         max_retries=0
     ]
