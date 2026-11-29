@@ -1,0 +1,37 @@
+_version = 1
+
+[workflow]
+graph = "workflow.fabro"
+
+# probe-55 (denkhaus/work#1760): the run-self read scope on the diff
+# doors. Before the change a stage worker token could not read its own
+# run's diff inventory: fabro_run_diffs answered
+# worker_supervisor_scope_required even with the ambient run id. Now the
+# checkpoint timeline door behind fabro_run_diffs and the per-file read
+# doors accept the run's own worker; a cross-run read keeps the
+# supervisor requirement (ADR-0046) and answers worker_run_scope_mismatch.
+# The seed stage gives the run a non-empty checkpoint diff; the reader
+# stage holds fabro_run_diffs (the run-level switch below makes the
+# node's x.fabro_tools live) and records the outcome.
+[run.agent]
+fabro_tools = true
+
+[run.model]
+provider = "zai"
+name = "glm-4.7"
+
+[run.scm]
+provider = "github"
+owner = "denkhaus"
+repository = "fabro-test"
+
+# The bench toolchain environment, repo-declared (ADR-0042, the fabro
+# line's develop pattern): the engine cooks this image at run init from
+# the checkout — .fabro/Dockerfile carries nushell 0.117.0 for the
+# pure-nu probe scripts (the 2026-09-27 port). The build declaration
+# overrides the server catalog entry of the same id layer by layer.
+[environments.toolchain]
+provider = "docker"
+
+[environments.toolchain.image]
+dockerfile = { path = "../../Dockerfile" }

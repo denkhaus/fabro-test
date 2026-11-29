@@ -1,0 +1,49 @@
+_version = 1
+
+[workflow]
+graph = "workflow.fabro"
+
+# probe-54 TARGETS THE FABRO REPOSITORY (cross-repo, the first probe of
+# its kind): the JS workspace and its lockfile exist only there, and the
+# checkout the stage sees is the run target. The workbench's probe-run
+# passes --target denkhaus/fabro@denkhaus for this name (CROSS_TARGETS).
+# Consequences of the cross shape:
+#   - the stage script is INLINE in the graph — the workspace is the
+#     fabro checkout and holds no file of this repository (the
+#     bundle carries no stage scripts, work#1356);
+#   - no [run.scm]: the target flag names the repository.
+#   - [run.run_branch] stays at its default (push = false): nothing is
+#     pushed to the fabro repository.
+#
+# The ENGINE half of the facet: the line's develop workflow declares
+# `bun install --frozen-lockfile` as its one [[run.prepare.steps]]
+# (fabro PR #752); this probe declares the SAME step and its first stage
+# asserts node_modules is already there — the step runs before the
+# workflow, not inside it. The IMAGE half (the line's
+# Dockerfile.toolchain warms /root/.bun/install/cache, so the install
+# takes seconds) is NOT driven here: see the environment note below.
+
+# A probe-OWNED image at bench scale (row 43's rule: the line's
+# toolchain cook is a 30-40 min manual slow lane, never a row). It
+# carries what the two commands need — bun and java (the generator is a
+# jar), at the line's pins (bun 1.4.0, openjdk 21) — and nothing else.
+# The build context is the run's bound repository, i.e. the fabro
+# checkout. It has NO warmed package cache: the prepare step downloads
+# from the registry here, so the install's SPEED is not a pass rule.
+[environments.toolchain]
+provider = "docker"
+
+[environments.toolchain.image]
+dockerfile = """FROM ubuntu:24.04
+COPY --from=oven/bun:1.4.0 /usr/local/bin/bun /usr/local/bin/bun
+RUN apt-get update \\
+ && apt-get install -y --no-install-recommends git bash ca-certificates openjdk-21-jre-headless \\
+ && rm -rf /var/lib/apt/lists/* \\
+ && bun --version && java -version
+"""
+
+# The SAME prepare step the line's develop workflow declares. The
+# workbench passes --environment toolchain; the step runs in the
+# checkout's root before the first stage starts.
+[[run.prepare.steps]]
+command = ["bun", "install", "--frozen-lockfile"]

@@ -170,7 +170,7 @@ export def events-page [run_id: string]: nothing -> record {
 export def land-pr [
     subject: string,
     --branch: string = 'bench/workbench'
-    --paths: list<string> = ['scripts/' 'justfile' '.fabro/Dockerfile' '.fabro/workflows' 'tests/' '.github/workflows' 'FACETS.md' 'README.md' 'AGENTS.md' 'GLOSSARY.md']
+    --paths: list<string> = ['scripts/' 'justfile' '.mise.toml' '.fabro/Dockerfile' '.fabro/workflows' 'tests/' '.github/workflows' 'FACETS.md' 'README.md' 'AGENTS.md' 'GLOSSARY.md']
     --pr-title: string = ''
     --pr-body: string = 'Workbench script change; red tests is inherited from the stub prestate — bypassed with --admin as the bench always does.'
     --tag: string = 'LAND'

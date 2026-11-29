@@ -1,7 +1,7 @@
 [tools]
 # CI + fresh checkouts: the harness is pure nu (nushell-pro). The seeds
 # tracker CLI is pinned below — no reliance on a global install.
-"aqua:nushell/nushell" = "0.116.1"
+"aqua:nushell/nushell" = "0.117.0"
 # lefthook pre-commit (betterleaks secrets scan) resolves via mise —
 # pinned locally so the hook works in fresh checkouts too.
 "aqua:betterleaks/betterleaks" = "1.8.1"

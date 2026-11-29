@@ -23,8 +23,8 @@ RUN apt-get update \
  && apt-get install -y --no-install-recommends git python3 ca-certificates curl xz-utils \
  && rm -rf /var/lib/apt/lists/* \
  && arch="$(uname -m)" \
- && curl -fsSL "https://github.com/nushell/nushell/releases/download/0.116.1/nu-0.116.1-${arch}-unknown-linux-musl.tar.gz" \
-    | tar -xz --strip-components=1 -C /usr/local/bin "nu-0.116.1-${arch}-unknown-linux-musl/nu" \
+ && curl -fsSL "https://github.com/nushell/nushell/releases/download/0.117.0/nu-0.117.0-${arch}-unknown-linux-musl.tar.gz" \
+    | tar -xz --strip-components=1 -C /usr/local/bin "nu-0.117.0-${arch}-unknown-linux-musl/nu" \
  && nu --version
 
 # mulch (work#1070, ADR-0023 cutover): identical to the line's
