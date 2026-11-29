@@ -206,6 +206,12 @@ const PROBES = [
     # teaching — the door reads the declaration, never the workflow's
     # name. probe-40 carries the other half (no declaration: refused).
     [probe-46-declared-grant succeeded]
+    # probe-48 (denkhaus/work#1775, fabro PR #737): the THREE observation
+    # categories — painpoint, note and the new deferred — record through
+    # the script-stage door and the feed serves each by name. The
+    # workbench post-check of this probe also asserts the per-category
+    # counts on the run (facet 49).
+    [probe-48-observation-categories succeeded]
 ]
 
 # Retire a confirmed expected park (user directive 2026-11-14): a green
@@ -533,6 +539,50 @@ def work-cli-checks []: nothing -> list<record> {
         }
     }
     $rows = ($rows | append {facet: 'P4 work CLI claims', ok: $claims_ok, detail: $claims_detail})
+
+    # Two doors on ONE second item (it stays unclaimed until the force
+    # close). Both resolve FABRO_BIN like the rows above: a binary that
+    # predates the verb or the refusal reports itself.
+    let parts_body = "work-cli task-list probe\n\n- [ ] part one stays open\n- [x] part two is done"
+    let parts = ($parts_body | ^$fabro work --server (server) create --project $project --title $"work-cli task-list probe ($tag)" --body-file - --label cli-test --label $"bench=($tag)" --json | complete)
+    let parts_key = (if $parts.exit_code == 0 { $parts.stdout | from json | get -o itemKey | default '' } else { '' })
+    let parts_why = (if ($parts_key | is-empty) {
+        $"create failed: exit ($parts.exit_code) — ($parts.stderr | str trim | str substring 0..200)"
+    } else { '' })
+
+    # `fabro work release` (denkhaus/work#1774): the operator door that
+    # frees a claim. An item without a live claim must be REFUSED with the
+    # teaching that names the ledger — never a silent success. The
+    # positive half (a granted claim releases) is the run-end door's,
+    # driven by probe-23.
+    mut release_ok = false
+    mut release_detail = $parts_why
+    if ($parts_why | is-empty) {
+        let released = (do { ^$fabro work --server (server) release --project $project $parts_key --reason 'bench: release on an unclaimed item' } | complete)
+        let out = ($released.stderr + $released.stdout)
+        $release_ok = ($released.exit_code != 0) and ($out | str contains 'no live claim')
+        $release_detail = $"($parts_key): exit=($released.exit_code) teaching=($out | str contains 'no live claim') — ($out | str trim | str substring 0..140)"
+    }
+    $rows = ($rows | append {facet: 'P4 work CLI release refuses an unclaimed item', ok: $release_ok, detail: $release_detail})
+
+    # The close door does NOT read item text (denkhaus/work#1776, operator
+    # decision 2026-11-29): no heading or checkbox infers whether work was
+    # done; the door closes on the operator or agent verdict alone. A body
+    # with an UNCHECKED checkbox therefore closes without force, and the
+    # answer carries no `uncheckedParts`. This row exists because a facet
+    # for the retired checkbox gate was drafted the same evening — a bench
+    # proves its probes, so the probe must state the live contract.
+    mut parts_ok = false
+    mut parts_detail = $parts_why
+    if ($parts_why | is-empty) {
+        let closed = (do { ^$fabro work --server (server) close --project $project $parts_key --json --reason 'bench: a checkbox body closes on the verdict alone' } | complete)
+        let out = ($closed.stderr + $closed.stdout)
+        let no_override_field = not ($out | str contains 'uncheckedParts')
+        let no_task_refusal = not ($out | str contains 'close_task_parts_open')
+        $parts_ok = ($closed.exit_code == 0) and $no_override_field and $no_task_refusal
+        $parts_detail = $"($parts_key): exit=($closed.exit_code) uncheckedParts-absent=($no_override_field) task-refusal-absent=($no_task_refusal) — ($out | str trim | str substring 0..140)"
+    }
+    $rows = ($rows | append {facet: 'P4 work CLI close: an unchecked checkbox body closes without force (no text read, work#1776)', ok: $parts_ok, detail: $parts_detail})
     $rows
 }
 
@@ -993,6 +1043,24 @@ def probe-run [name: string, expect: string, bench_id: string]: nothing -> recor
         let fold_ok = (($folded | length) == 1) and (($folded | first | get -o text | default '') == 'probe-37 recorded from a script stage')
         let ok37 = (($records | length) == 1) and $payload_ok and $fold_ok
         return {facet: $name, ok: $ok37, detail: ($detail + $" | records=(($records | length)) payload=($payload_ok) fold=($fold_ok)") }
+    }
+    if $ok and $name == 'probe-48-observation-categories' {
+        # The per-category counts on the wire (fabro PR #730, the runs list
+        # columns): the run recorded one painpoint, one note and one
+        # deferred record; the run's counts must say so per category. A
+        # category the count does not know reads as a missing column —
+        # the script cannot read these through the CLI, so the wire read
+        # lives here.
+        let run = (http get --headers (auth-header) $"((server))/api/v1/runs/($run_id)")
+        let counts = ($run | get -o observation_counts | default {})
+        let per = {|category|
+            $counts | get -o $category | default {} | get -o total | default (-1)
+        }
+        let want = {painpoints: 1, notes: 1, deferred: 1}
+        let got = {painpoints: (do $per painpoints), notes: (do $per notes), deferred: (do $per deferred)}
+        let total = ($counts | get -o total | default (-1))
+        let ok48 = ($got == $want) and ($total == 3)
+        return {facet: $name, ok: $ok48, detail: ($detail + $" | counts=($got | to json -r) total=($total), wanted ($want | to json -r) total=3") }
     }
     if $ok and $name == 'probe-16-hosthook' {
         # The host hook (sandbox = false) must have read a context file with
