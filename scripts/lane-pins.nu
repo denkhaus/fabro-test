@@ -1,4 +1,7 @@
 #!/usr/bin/env nu
+# lint-nu: exempt — this file sources fabro lane scripts at parse time
+# (the sibling checkout ../fabro), so it parses only where that checkout
+# exists; the CI runner has none. The pins themselves run on the bench.
 # Lane pins (facets 56 and 57): the bench's own pins of two fabro lane
 # contracts that live in PURE nu functions of the fabro repository —
 # scripts/lib/verification_commons.nu (the inherited-red verdict class,
