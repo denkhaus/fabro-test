@@ -1,0 +1,54 @@
+_version = 1
+
+[workflow]
+graph = "workflow.fabro"
+
+# probe-53 TARGETS THE FABRO REPOSITORY (cross-repo, the first probe of
+# its kind): the TypeScript client package
+# (lib/packages/fabro-api-client) exists only there, and the checkout the
+# stage sees is the run target. The workbench's probe-run passes
+# --target denkhaus/fabro@denkhaus for this name (CROSS_TARGETS).
+# Consequences of the cross shape:
+#   - the stage script is INLINE in the graph — the workspace is the
+#     fabro checkout and holds no file of this repository;
+#   - no [run.scm]: the target flag names the repository;
+#   - [run.run_branch] stays at its default (push = false): nothing is
+#     pushed to the fabro repository.
+#
+# WHAT THE FACET DRIVES: the MECHANISM the develop prompts rely on
+# (fabro PR #751 — the implementer's GENERATED API CLIENT bullet, the
+# reviewer's rule 4b): `bun install`, `bun run generate`, then
+# `bun run typecheck` in the client package reproduce the committed
+# client and type-check. Pass rule: the three commands exit 0 AND the
+# generated output equals the committed client under src, with ONE
+# named exception.
+#
+# KNOWN_STALE (decision 2026-11-29): the committed client in fabro was
+# stale by exactly one file when this probe was written —
+# src/models/manifest-file-ref.ts lacks the SCRIPT enum member a spec
+# change introduced; the regeneration was never committed. That exact
+# state is a YELLOW NOTE, not a red: the row proves the regeneration
+# mechanism, and a tree-state red would hold every deploy window for a
+# fabro commit the bench cannot make. The stage prints the state loudly
+# (KNOWN-STALE lines, the diff stat) and exits 0; the workbench carries
+# the marker into the row's detail. Any OTHER hunk — another modified
+# file, an untracked generator artifact under src — is RED. Once fabro
+# commits the client, set KNOWN_STALE=0 in the graph: the stale state
+# then fails the stage like any other divergence.
+#
+# NOT driven here: that the LINE's toolchain image carries java and bun
+# at the generator's pins. This probe cooks a probe-OWNED image (row
+# 43's rule — the line's toolchain cook is a 30-40 min manual slow lane,
+# never a row): same base, same bun and java pins, no cargo, no warmed
+# package cache. The image half is the live develop lap's proof.
+[environments.toolchain]
+provider = "docker"
+
+[environments.toolchain.image]
+dockerfile = """FROM ubuntu:24.04
+COPY --from=oven/bun:1.4.0 /usr/local/bin/bun /usr/local/bin/bun
+RUN apt-get update \\
+ && apt-get install -y --no-install-recommends git bash ca-certificates openjdk-21-jre-headless \\
+ && rm -rf /var/lib/apt/lists/* \\
+ && bun --version && java -version
+"""

@@ -212,6 +212,40 @@ const PROBES = [
     # workbench post-check of this probe also asserts the per-category
     # counts on the run (facet 49).
     [probe-48-observation-categories succeeded]
+    # probe-52 (denkhaus/work#1778, the adjudicator batch): the create
+    # half of the facet — the probe's own stage node carries
+    # x.batch_size=2, so an admitted run proves the engine vocabulary
+    # accepts the attribute (an unknown x.* refuses the create). The
+    # zero refusal is the platform check `P1 the engine vocabulary
+    # accepts x.batch_size`; the cut itself is fabro's fast-path smoke.
+    [probe-52-batch-size succeeded]
+    # probe-53 (fabro PR #751): the TypeScript client is regenerated
+    # in-run — bun install, bun run generate, bun run typecheck in the
+    # client package reproduce the committed client (one named stale
+    # file is a visible yellow note, KNOWN_STALE). CROSS-REPO: the run
+    # targets the fabro repository (CROSS_TARGETS below); the stage
+    # prints a KNOWN-STALE marker the post-check carries into the row.
+    [probe-53-client-regen succeeded]
+    # probe-54 (fabro PR #752, denkhaus/work#1336): the JS workspace is
+    # installed at run start — the run prepare step (bun install
+    # --frozen-lockfile, the step the develop workflow declares) ran
+    # before the first stage: node_modules is present at stage start.
+    # CROSS-REPO, like probe-53.
+    [probe-54-js-deps succeeded]
+]
+
+# Cross-repo probes (facets 53/54): the name -> run target the create
+# gets via --target. These probes need files that exist only in the
+# fabro repository (the client package, the bun workspace lockfile);
+# the checkout a stage sees is the run target, so the workflow of THIS
+# repository runs against denkhaus/fabro. Their stage scripts are inline
+# in the graph (the workspace holds nothing of this repository) and
+# their workflows leave [run.run_branch] at its default (push = false) —
+# nothing is pushed to the fabro repository.
+const CROSS_TARGETS = [
+    [name target];
+    [probe-53-client-regen 'denkhaus/fabro@denkhaus']
+    [probe-54-js-deps 'denkhaus/fabro@denkhaus']
 ]
 
 # Retire a confirmed expected park (user directive 2026-11-14): a green
@@ -427,6 +461,10 @@ def platform-checks []: nothing -> list<record> {
         detail: ($"skip reason: ($idle.skip_reason), runs created by the scratch automation: ($idle.fired)")
     })
 
+    # The engine vocabulary accepts x.batch_size (denkhaus/work#1778,
+    # the adjudicator batch) — see batch-size-check.
+    $rows = ($rows | append (batch-size-check))
+
     $rows = ($rows | append (work-cli-checks))
     $rows
 }
@@ -441,6 +479,30 @@ def platform-checks []: nothing -> list<record> {
 # created in this run and closed in this run, so the loop's queue never sees
 # them. Bodies travel through stdin on purpose: a real item body must never
 # be spelled onto a shell command line.
+# The engine vocabulary accepts x.batch_size (denkhaus/work#1778, the
+# adjudicator batch): the attribute the adjudicate node declares must be
+# a KNOWN x.* name (an unknown one refuses the create, fabro-70af) and a
+# zero value must be refused. Validated through the bench SERVER's own
+# binary — the engine that admits every run — not the host CLI (docker
+# exec is the honest reader of what the image carries, the
+# nu-version row's precedent; the stack is local by bench design). The
+# two graphs travel on stdin: no file of this repository has to exist
+# inside the container. The create half of the facet is
+# probe-52-batch-size; the cut itself is fabro's fast-path smoke.
+def batch-size-check []: nothing -> record {
+    const ADMITTED = 'digraph Admitted { graph [goal="g", default_max_retries=0, stall_timeout="5m"] start [shape=Mdiamond] exit [shape=Msquare] n [shape=parallelogram, script="true", timeout="30s", max_retries=0, x.batch_size=2] start -> n n -> exit [label="Done"] }'
+    const ZERO = 'digraph Zero { graph [goal="g", default_max_retries=0, stall_timeout="5m"] start [shape=Mdiamond] exit [shape=Msquare] n [shape=parallelogram, script="true", timeout="30s", max_retries=0, x.batch_size=0] start -> n n -> exit [label="Done"] }'
+    const IN_SERVER = 'cat > /tmp/bench-batch-size.fabro && fabro validate /tmp/bench-batch-size.fabro; rc=$?; rm -f /tmp/bench-batch-size.fabro; exit $rc'
+    let admitted = (do { $ADMITTED | ^docker exec -i fabro-lokal sh -c $IN_SERVER } | complete)
+    let zero = (do { $ZERO | ^docker exec -i fabro-lokal sh -c $IN_SERVER } | complete)
+    let zero_named = ($zero.stderr | str contains 'batch_size_positive')
+    {
+        facet:  'P1 the engine vocabulary accepts x.batch_size'
+        ok:     (($admitted.exit_code == 0) and ($zero.exit_code != 0) and $zero_named)
+        detail: $"admitted graph rc=(($admitted.exit_code)); zero graph rc=(($zero.exit_code)), refusal names batch_size_positive=($zero_named)"
+    }
+}
+
 def work-cli-checks []: nothing -> list<record> {
     mut rows = []
     # A facet that exercises a NEW verb resolves FABRO_BIN first (run-mini
@@ -645,14 +707,17 @@ def probe-run [name: string, expect: string, bench_id: string]: nothing -> recor
     # user directive 2026-11-22: create --title; the board shows the
     # expectation from the first render — no post-create patch window).
     let title = (if $expect == 'succeeded' { $"must-succeed: ($name)" } else if $expect == 'human_needed' { $"must-need-human: ($name)" } else { $"must-fail: ($name)" })
-    let created = (run-create [
+    # A cross-repo probe names its run target (CROSS_TARGETS); every
+    # other probe targets this repository's checkout, as before.
+    let target_args = ($CROSS_TARGETS | where name == $name | get -o target | default [] | each {|t| ['--target' $t] } | flatten)
+    let created = (run-create ([
         'create' $name
         '--title' $title
         '--label' $"bench=($bench_id)"
         '--label' $"expect=($expect)"
         '--environment' $env_id
         '--json' '--server' (server)
-    ] --what $"probe ($name)")
+    ] | append $target_args) --what $"probe ($name)")
     if $created.exit_code != 0 {
         let msg = ($created.stderr | str trim)
         # expect 'refused': admission must REJECT the graph and say why
@@ -758,6 +823,19 @@ def probe-run [name: string, expect: string, bench_id: string]: nothing -> recor
         let raw = ($evs | to json -r)
         let named = ($raw | str contains 'but never called fabro_observation_record')
         return {facet: $name, ok: $named, detail: ($detail + $" | contract error named=($named)")}
+    }
+    if $ok and $name == 'probe-53-client-regen' {
+        # The stage's verdict rides its own lines: the three commands
+        # exited 0 (the run is green), and the comparison says whether
+        # the generator reproduced the committed client byte for byte or
+        # met the ONE named stale file (FACETS row 53, KNOWN_STALE in
+        # the graph). A green run that names neither is a stage that
+        # printed nothing of the kind — never a silent pass.
+        let evs = (http get --headers (auth-header) $"((server))/api/v1/runs/($run_id)/events?limit=2000" | get -o data | default [])
+        let raw = ($evs | to json -r)
+        let clean = ($raw | str contains 'probe-53: ok — the generator reproduces the committed client')
+        let stale = ($raw | str contains 'KNOWN-STALE')
+        return {facet: $name, ok: ($clean or $stale), detail: ($detail + $" | client clean=($clean) known_stale=($stale)")}
     }
     if $ok and $name == 'probe-44-guard-stop' {
         # work#1277: the guard's red must STOP the run — the run ends
