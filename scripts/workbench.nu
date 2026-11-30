@@ -1161,8 +1161,11 @@ def probe-run [name: string, expect: string, bench_id: string]: nothing -> recor
         # category the count does not know reads as a missing column —
         # the script cannot read these through the CLI, so the wire read
         # lives here.
-        let run = (http get --headers (auth-header) $"((server))/api/v1/runs/($run_id)")
-        let counts = ($run | get -o observation_counts | default {})
+        # The per-category counts travel on the runs LIST row (fabro PR
+        # #730, the runs list columns); the run detail carries no
+        # observation_counts at all — read the list, never the detail.
+        let row = (http get --headers (auth-header) $"((server))/api/v1/runs?limit=100" | get -o data | default [] | where {|r| (($r | get -o id | default '') == $run_id) } | get -o 0 | default {})
+        let counts = ($row | get -o observation_counts | default {})
         let per = {|category|
             $counts | get -o $category | default {} | get -o total | default (-1)
         }
