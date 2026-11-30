@@ -12,8 +12,8 @@ FROM ubuntu:24.04
 # binary; pin bumps are deliberate commits (never floating latest — a
 # curl-latest layer would serve a stale binary from docker's cache).
 
-ARG FABRO_VERSION=0.362.0-fork.35
-ARG FABRO_SHA256_X86_64=a4c594e04ece80e444f93e2b09b17e068cd783c0aeff8faaabcf27b38e06d824
+ARG FABRO_VERSION=0.362.0-fork.47-0d1dfd095b80
+ARG FABRO_SHA256_X86_64=9bbbcfb7c9150e9154f5c1e761ce56b799004f070fa2fcdc744c186f516e4a1b
 ARG FABRO_SHA256_AARCH64=pending
 ARG MULCH_VERSION=0.1.0
 ARG MULCH_SHA256_X86_64=b3017b4ab6303708153c917a85cce8be2fe342778cf19069fc352d3784daa509
