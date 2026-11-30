@@ -47,8 +47,9 @@ provider = "docker"
 [environments.toolchain.image]
 dockerfile = """FROM ubuntu:24.04
 COPY --from=oven/bun:1.4.0 /usr/local/bin/bun /usr/local/bin/bun
+COPY --from=oven/bun:1.4.0 /usr/local/bin/bunx /usr/local/bin/bunx
 RUN apt-get update \\
  && apt-get install -y --no-install-recommends git bash ca-certificates openjdk-21-jre-headless \\
  && rm -rf /var/lib/apt/lists/* \\
- && bun --version && java -version
+ && bun --version && bunx --version && java -version
 """
