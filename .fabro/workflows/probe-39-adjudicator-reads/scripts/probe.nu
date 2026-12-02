@@ -125,7 +125,16 @@ def main []: nothing -> nothing {
         print -e ($listed.stderr | str trim | str substring 0..400)
         fail 'work list through the channel failed (rc != 0)'
     }
-    let items = (try { $listed.stdout | from json } catch { [] })
+    let items = (try {
+        # work#1476's cursor-paged shape: the list answers a
+        # `{data: [...], total: int}` record now, not a bare array.
+        let parsed = ($listed.stdout | from json)
+        if ($parsed | describe | str starts-with 'record') {
+            $parsed | get -o data | default []
+        } else {
+            $parsed
+        }
+    } catch { [] })
     if ($items | is-empty) {
         fail $"project ($SCOPED_PROJECT) holds no open item for the radius/comments legs — proof-ensure must run before this probe"
     }
