@@ -14,3 +14,9 @@ pre-commit:
     commands:
         betterleaks:
             run: mise exec -- betterleaks dir {staged_files}
+        trunk-branch:
+            # Retro sprint 106 (K2): the twice-repeated direct commit on
+            # main (the bench landing goes through land-pr's dance) gets
+            # a mechanical guard — same script, same override, as the
+            # fabro repo's.
+            run: mise exec -- nu scripts/guards/trunk-branch.nu
