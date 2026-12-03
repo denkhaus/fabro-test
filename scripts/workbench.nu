@@ -16,8 +16,10 @@ use lib/bench.nu *
 source retry-latest-facet.nu
 
 # Probe registry: default expectation per workflow (probe-06 expects the
-# human_needed parking of its guard kill; probe-09 expects SUCCESS under
-# ADR-0051 — the denied write quarantines and is named, the run lives).
+# blocked(parked) park of its guard kill — work#1908: the park is
+# non-terminal, the blocked column's "not in order" signal; probe-09
+# expects SUCCESS under ADR-0051 — the denied write quarantines and is
+# named, the run lives).
 const PROBES = [
     [name expect];
     [probe-01-schema succeeded]
@@ -25,7 +27,7 @@ const PROBES = [
     [probe-03-tools succeeded]
     [probe-04-runtools succeeded]
     [probe-05-hooks succeeded]
-    [probe-06-guards human_needed]
+    [probe-06-guards parked]
     [probe-07-artifacts succeeded]
     [probe-08-interview succeeded]
     [probe-09-envelope-deny succeeded]
@@ -88,15 +90,16 @@ const PROBES = [
     # FABRO_SERVER (channel mount), the gate's cargo tiers must not see it.
     [probe-29-gate-env-scrub succeeded]
     # probe-30 (work#1057, restored fabro-6baf guard; expectation FLIPPED
-    # by work#1072): the third consecutive gate red exits to the human as
-    # a DECISION REQUEST — the check arm asserts the terminal kind
-    # human_needed (the decision inbox), not failed+deadlock (the pre-#1072
-    # shape), not workflow_error (the breaker cutting an unbounded bounce),
+    # by work#1072, re-contracted by work#1908): the third consecutive
+    # gate red exits to the human as a PARK — the check arm asserts the
+    # non-terminal shape blocked(parked) (the blocked column's
+    # "not in order" signal), not failed+deadlock (the pre-#1072 shape),
+    # not workflow_error (the breaker cutting an unbounded bounce),
     # not succeeded (a plain gate-green exit beside the kind edge would
-    # leave the finish unclassified). RED until the fork.30 toolchain pin
-    # ships #1072 (rows 35/37/39/40 skew precedent): fork.29 still parks
-    # the run failed/deadlock.
-    [probe-30-three-reds human_needed]
+    # leave the finish unclassified). The park is non-terminal, so the
+    # facet polls the park shape instead of `fabro wait` (which would
+    # poll forever — the park's exit is a disposition, not a verdict).
+    [probe-30-three-reds parked]
     # probe-31 (work#1073, born from the 2026-10-30 loop lap): the
     # in-sandbox work CLI over the run channel — the exact evidence.nu
     # call shape. Asserts every link: env token + FABRO_SERVER, the
@@ -738,7 +741,7 @@ def probe-run [name: string, expect: string, bench_id: string]: nothing -> recor
     # The title derives FROM THE TABLE and is born right (ADR-0051,
     # user directive 2026-11-22: create --title; the board shows the
     # expectation from the first render — no post-create patch window).
-    let title = (if $expect == 'succeeded' { $"must-succeed: ($name)" } else if $expect == 'human_needed' { $"must-need-human: ($name)" } else { $"must-fail: ($name)" })
+    let title = (if $expect == 'succeeded' { $"must-succeed: ($name)" } else if $expect == 'parked' { $"must-park: ($name)" } else if $expect == 'human_needed' { $"must-need-human: ($name)" } else { $"must-fail: ($name)" })
     # A cross-repo probe names its run target (CROSS_TARGETS); every
     # other probe targets this repository's checkout, as before.
     let target_args = ($CROSS_TARGETS | where name == $name | get -o target | default [] | each {|t| ['--target' $t] } | flatten)
@@ -782,12 +785,27 @@ def probe-run [name: string, expect: string, bench_id: string]: nothing -> recor
         if not $answered { return {facet: $name, ok: false, detail: 'hitl questions not fully answered'} }
     }
 
-    let waited = (run-wait $run_id)
+    # work#1908: a parked expectation polls the PARK shape — the park is
+    # non-terminal, `fabro wait` would poll forever. Any other
+    # expectation waits for the terminal verdict as before.
+    let waited = (if $expect == 'parked' { run-wait-park $run_id } else { run-wait $run_id })
     if $waited.exit_code == 124 {
         # The hard per-run deadline fired (the 2026-11-22 hang
         # directive, user: a run over budget aborts the whole suite).
         print -e $"workbench: SUITE ABORT — run ($run_id) exceeded the 30-minute wait budget; a hung run fails the bench loudly, never freezes the gate"
         exit 1
+    }
+    # work#1908: the park facets judge on the poll record, not the
+    # terminal json — the park has no terminal verdict, and the shapes it
+    # must NOT take (failed/deadlock, workflow_error, succeeded, or the
+    # legacy terminal human_needed of pre-flip servers) all land as
+    # `parked: false` with the observed kind in the detail.
+    if $expect == 'parked' {
+        if $waited.exit_code == 0 and $waited.parked {
+            retire-park $run_id
+            return {facet: $name, ok: true, detail: $"blocked(parked) | kind=($waited.kind) reason=($waited.reason)"}
+        }
+        return {facet: $name, ok: false, detail: $"expected blocked(parked), got kind=($waited.kind) reason=($waited.reason)"}
     }
     let info = (try { $waited.stdout | from json } catch { null })
     if $info == null { return {facet: $name, ok: false, detail: 'no terminal json'} }
@@ -815,37 +833,6 @@ def probe-run [name: string, expect: string, bench_id: string]: nothing -> recor
         let evs = (http get --headers (auth-header) $"((server))/api/v1/runs/($run_id)/events?limit=1000" | get -o data | default [])
         let collected = ($evs | where {|e| (($e | get -o item.record.kind | default '') == 'artifact.collected')} | length)
         return {facet: $name, ok: ($collected > 0), detail: ($detail + $" | artifact.collected=($collected)") }
-    }
-    if $ok and $name == 'probe-06-guards' {
-        # work#1072 (decision inbox): the permanently-failing loop's guard
-        # kill parks in the human_needed decision column, never
-        # Failed{Deadlock} — the parking IS the facet, the same
-        # classification the fork classifier gives the deadlock-exit
-        # family (the probe-30 precedent).
-        let api = (http get --headers (auth-header) $"((server))/api/v1/runs/($run_id)")
-        let kind = ($api | get -o lifecycle | get -o status | get -o kind | default '')
-        let needed = ($kind == 'human_needed')
-        if $needed { retire-park $run_id }
-        return {facet: $name, ok: $needed, detail: ($detail + ' kind=' + $kind) }
-    }
-    if $ok and $name == 'probe-30-three-reds' {
-        # work#1057 (guard) + work#1072 (decision inbox): the third
-        # consecutive red must reach the HUMAN as a decision request —
-        # the terminal kind human_needed is the whole facet. The shapes
-        # it discriminates: failed/deadlock (the pre-#1072 parking —
-        # fork.29 servers still answer this way, the skew window),
-        # workflow_error (the breaker
-        # loop_restart_signature_limit cutting the third loop signature
-        # when the cap sat at generation < 3 — first drive, run
-        # 01M636T77HA3QSKK4F6G93AQFV) and succeeded (a plain gate-green
-        # -> exit edge beside the kind edge breaking fabro-843d
-        # sole_exit_route — second drive, run
-        # 01M63706VG9110QPCB8PB4TJXS).
-        let api = (http get --headers (auth-header) $"((server))/api/v1/runs/($run_id)")
-        let kind = ($api | get -o lifecycle | get -o status | get -o kind | default '')
-        let needed = ($kind == 'human_needed')
-        if $needed { retire-park $run_id }
-        return {facet: $name, ok: $needed, detail: ($detail + ' kind=' + $kind) }
     }
     if $ok and $name == 'probe-33-observation-contract' {
         # The stage must fail FOR THE CONTRACT (ADR-0038): a failure of

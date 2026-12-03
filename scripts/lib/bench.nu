@@ -116,6 +116,31 @@ export def run-wait [run_id: string, --budget-secs: int = 1800]: nothing -> reco
     do { ^timeout --kill-after=15s $"($budget_secs)s" $FABRO wait $run_id --json --server (server) } | complete
 }
 
+# Wait for a PARK (work#1908): the deadlock-exit/escalation park is
+# non-terminal (`blocked(parked)`), so `fabro wait` would poll forever —
+# the park's exit is a disposition, not a terminal verdict. This poll
+# reads the run API every 2s until the run lands blocked(parked) or any
+# terminal kind, under the same budget convention as run-wait (rc 124 on
+# the deadline; the caller aborts the suite loudly).
+export def run-wait-park [run_id: string, --budget-secs: int = 1800]: nothing -> record {
+    let deadline = ((date now) | into int) + ($budget_secs * 1_000_000_000)
+    loop {
+        let api = (http get --headers (auth-header) $"((server))/api/v1/runs/($run_id)" | get -o lifecycle | get -o status | default {})
+        let kind = ($api | get -o kind | default '')
+        let reason = ($api | get -o blocked_reason | default '')
+        if $kind == 'blocked' and $reason == 'parked' {
+            return { exit_code: 0, parked: true, kind: $kind, reason: $reason }
+        }
+        if $kind in ['succeeded' 'failed' 'dead' 'human_needed'] {
+            return { exit_code: 0, parked: false, kind: $kind, reason: $reason }
+        }
+        if ((date now) | into int) > $deadline {
+            return { exit_code: 124, parked: false, kind: $kind, reason: $reason }
+        }
+        sleep 2sec
+    }
+}
+
 # The tight triplet: create -> start -> wait. Fails loudly on create and
 # start trouble (the satellite's old silent `let _ =` start would hang the
 # facet on a refused start instead); the terminal wait result rides back
