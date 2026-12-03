@@ -260,12 +260,17 @@ const CROSS_TARGETS = [
 ]
 
 # Retire a confirmed expected park (user directive 2026-11-14): a green
-# human_needed facet proves the guard parked correctly — the spent probe
-# run leaves the board immediately instead of lingering until the next
+# park facet proves the guard parked correctly — the spent probe run
+# leaves the board immediately instead of lingering until the next
 # round's clean-runs sweep. Red facets keep their run for diagnosis.
+# The exit is ARCHIVE, not delete (work#1908): the delete doors refuse a
+# park on every call (the run_active blocker; force is the system path's
+# flag, never an operator bypass) — and that refusal is by design. The
+# archive disposition is the way a park leaves the board column
+# (ADR-0057 decision 6: archiving hides a park like any other run). The
+# post-archive unarchive keeps the run reachable for diagnosis.
 def retire-park [run_id: string]: nothing -> nothing {
-    let body = ({ run_ids: [$run_id], force: true } | to json -r)
-    let _ = (http post --headers (auth-header) -t 'application/json' $"((server))/api/v1/runs/delete" $body)
+    let _ = (http post --headers (auth-header) $"((server))/api/v1/runs/($run_id)/archive" | complete)
 }
 
 # Kanban hygiene (user directive): the board shows ONLY this bench's runs.
