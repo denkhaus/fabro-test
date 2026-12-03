@@ -124,21 +124,24 @@ export def run-wait [run_id: string, --budget-secs: int = 1800]: nothing -> reco
 # the deadline; the caller aborts the suite loudly).
 export def run-wait-park [run_id: string, --budget-secs: int = 1800]: nothing -> record {
     let deadline = ((date now) | into int) + ($budget_secs * 1_000_000_000)
-    loop {
+    mut result = { exit_code: 0, parked: false, kind: '', reason: '' }
+    while true {
         let api = (http get --headers (auth-header) $"((server))/api/v1/runs/($run_id)" | get -o lifecycle | get -o status | default {})
         let kind = ($api | get -o kind | default '')
         let reason = ($api | get -o blocked_reason | default '')
         if $kind == 'blocked' and $reason == 'parked' {
-            return { exit_code: 0, parked: true, kind: $kind, reason: $reason }
-        }
-        if $kind in ['succeeded' 'failed' 'dead' 'human_needed'] {
-            return { exit_code: 0, parked: false, kind: $kind, reason: $reason }
-        }
-        if ((date now) | into int) > $deadline {
-            return { exit_code: 124, parked: false, kind: $kind, reason: $reason }
+            $result = { exit_code: 0, parked: true, kind: $kind, reason: $reason }
+            break
+        } else if $kind in ['succeeded' 'failed' 'dead' 'human_needed'] {
+            $result = { exit_code: 0, parked: false, kind: $kind, reason: $reason }
+            break
+        } else if ((date now) | into int) > $deadline {
+            $result = { exit_code: 124, parked: false, kind: $kind, reason: $reason }
+            break
         }
         sleep 2sec
     }
+    $result
 }
 
 # The tight triplet: create -> start -> wait. Fails loudly on create and
