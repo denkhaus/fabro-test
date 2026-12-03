@@ -270,7 +270,7 @@ const CROSS_TARGETS = [
 # (ADR-0057 decision 6: archiving hides a park like any other run). The
 # post-archive unarchive keeps the run reachable for diagnosis.
 def retire-park [run_id: string]: nothing -> nothing {
-    let _ = (http post --headers (auth-header) $"((server))/api/v1/runs/($run_id)/archive" | complete)
+    let _ = (http post --headers (auth-header) -t 'application/json' $"((server))/api/v1/runs/($run_id)/archive" '{}' | complete)
 }
 
 # Kanban hygiene (user directive): the board shows ONLY this bench's runs.
