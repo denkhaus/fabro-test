@@ -803,9 +803,9 @@ def probe-run [name: string, expect: string, bench_id: string]: nothing -> recor
     if $expect == 'parked' {
         if $waited.exit_code == 0 and $waited.parked {
             retire-park $run_id
-            return {facet: $name, ok: true, detail: $"blocked(parked) | kind=($waited.kind) reason=($waited.reason)"}
+            return {facet: $name, ok: true, detail: $"park shape blocked-parked | kind=($waited.kind) reason=($waited.reason)"}
         }
-        return {facet: $name, ok: false, detail: $"expected blocked(parked), got kind=($waited.kind) reason=($waited.reason)"}
+        return {facet: $name, ok: false, detail: $"expected the blocked-parked park, got kind=($waited.kind) reason=($waited.reason)"}
     }
     let info = (try { $waited.stdout | from json } catch { null })
     if $info == null { return {facet: $name, ok: false, detail: 'no terminal json'} }
