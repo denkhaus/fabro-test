@@ -29,5 +29,16 @@ def main []: nothing -> nothing {
     for file in $exempt {
         print -e $"lint-nu: exempt ($file) \(header marker)"
     }
+    # The trunk-branch guard's wiring pin (retro sprint 107, K2 — the
+    # working-tree disarm class observed live 2026-12-04 in THIS repo):
+    # lefthook reads the WORKING-TREE config, so a local lefthook.yml
+    # edit deletes the guard silently and the disarmed commit never runs
+    # the guard itself — this sibling check carries the tamper evidence
+    # instead. Fail closed.
+    let cfg = (open --raw lefthook.yml)
+    if (not ($cfg | str contains 'trunk-branch:')) or (not ($cfg | str contains 'scripts/guards/trunk-branch.nu')) {
+        print -e 'lint-nu: the trunk-branch guard is UNWIRED — lefthook.yml lost its trunk-branch pre-commit block (a working-tree edit disarms the guard silently; retro sprint 107 K2). Restore it: git checkout HEAD -- lefthook.yml. Or remove it deliberately here AND in scripts/guards/trunk-branch.nu, stating the decision.'
+        exit 1
+    }
     print $"lint-nu: ($files | length) nu scripts parse"
 }
