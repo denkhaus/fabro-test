@@ -2,12 +2,22 @@
 # probe-48 (denkhaus/work#1775, fabro PR #737): the observation surface
 # carries THREE categories — painpoint, note and deferred. This probe
 # records one record of each category through the script-stage door and
-# reads them back through the feed, once per category and once whole.
+# reads them back through `observation list --run-id`.
 #
-# The triager's sweep reads the feed once per category and fails its
-# stage on a failed read; a binary that does not know `deferred` killed
-# every triager slot on 2026-11-29. A sandbox CLI that predates the
-# category announces itself here instead of at the triager.
+# The read-back has TWO doors because the feed's contract changed on
+# purpose (denkhaus/work#1538, fabro PR #843): records of
+# bench-originated runs — labeled `bench=<id>` at create, which is every
+# run the workbench drives — never appear in the global observation
+# feed (page, total and every filter), while `observation list --run-id`
+# keeps serving them. The observations stay; only the TRACKER filings
+# and their radius side effects suppress. So this probe:
+#   - reads its three records back through `list` (the positive half: a
+#     sandbox CLI or server that predates a category announces itself
+#     here, not at the triager — a binary that did not know `deferred`
+#     killed every triager slot on 2026-11-29);
+#   - pins the feed's ZERO for this run, whole and per category (the
+#     negative half, from the bench side: a later change that lets bench
+#     records leak into the triager's worklist goes red here).
 #
 # The per-category COUNTS on the run (the runs list) are asserted by the
 # workbench post-check of this probe (facet 49): the script cannot read
@@ -19,6 +29,20 @@ def fail [what: string]: nothing -> nothing {
     exit 1
 }
 
+# The parsed `observations` array of a --json read; a read that does not
+# answer JSON reads as an empty array, so the caller's count check fails
+# on its own terms.
+def records [res: any]: nothing -> list<any> {
+    let parsed = (try { $res.stdout | from json } catch { null })
+    if not ($parsed | describe | str starts-with 'record') { return [] }
+    $parsed | get -o observations | default []
+}
+
+# The records of THIS run a feed read returned, as (category, text) pairs.
+export def own [res: any, run_id: string]: nothing -> list<any> {
+    records $res | where run_id == $run_id | select category text
+}
+
 export def feed [bin: string, sock: string, run_id: string, category: string]: nothing -> any {
     let argv = (if ($category | is-empty) {
         [$bin 'observation' '--server' $sock 'feed' '--run-id' $run_id '--json']
@@ -28,13 +52,6 @@ export def feed [bin: string, sock: string, run_id: string, category: string]: n
     (do { ^$argv.0 ...($argv | skip 1) } | complete)
 }
 
-# The records of THIS run the feed returned, as (category, text) pairs.
-export def own [res: any, run_id: string]: nothing -> list<any> {
-    let parsed = (try { $res.stdout | from json } catch { null })
-    if not ($parsed | describe | str starts-with 'record') { return [] }
-    $parsed | get -o observations | default [] | where run_id == $run_id | select category text
-}
-
 def main []: nothing -> nothing {
     let sock = ($env.FABRO_SERVER? | default '')
     if ($sock | is-empty) { fail 'FABRO_SERVER is not set — the channel mount did not run' }
@@ -42,8 +59,7 @@ def main []: nothing -> nothing {
     if ($run_id | is-empty) { fail 'FABRO_RUN_ID is not set — the engine does not bind the stage identity' }
     let bin = ($env.FABRO_BIN? | default 'fabro')
 
-    # One text per category, unique to this run: the feed is global, the
-    # filter on the run id is what makes the read exact.
+    # One text per category, unique to this run.
     let texts = {
         painpoint: $"probe-48 painpoint ($run_id)",
         note:      $"probe-48 note ($run_id)",
@@ -62,27 +78,53 @@ def main []: nothing -> nothing {
         }
     }
 
-    # The feed serves each category by name: exactly this run's record.
+    # Door one: `observation list --run-id` serves this run's records
+    # regardless of the run's origin — exactly three, each category
+    # exactly once, each text the one recorded.
+    let res = (do {
+        ^$bin observation --server $sock list --run-id $run_id --json
+    } | complete)
+    if $res.exit_code != 0 {
+        print -e ($res.stderr | str trim | str substring 0..400)
+        fail $"the list read of this run failed (rc ($res.exit_code))"
+    }
+    let rows = (records $res | select category text)
+    if ($rows | length) != 3 {
+        fail $"the list read returned ($rows | length) records \(($rows | to json -r)\), wanted exactly three of this run"
+    }
+    for category in [painpoint note deferred] {
+        let want = ($texts | get $category)
+        let of_category = ($rows | where category == $category)
+        if (($of_category | length) != 1) or (($of_category.0.text? | default '') != $want) {
+            fail $"the ($category) record read \(($of_category | to json -r)\), wanted exactly the record ($want)"
+        }
+        print $"list ($category): 1 record"
+    }
+
+    # Door two: the feed hides this run's records — it is a bench run.
+    # Zero records of this run, whole and per category; a failed read is
+    # not a pass.
+    let res = (feed $bin $sock $run_id '')
+    if $res.exit_code != 0 {
+        print -e ($res.stderr | str trim | str substring 0..400)
+        fail $"the whole feed read of this run failed (rc ($res.exit_code))"
+    }
+    let leaked = (own $res $run_id)
+    if ($leaked | length) != 0 {
+        fail $"the whole feed of this run leaked ($leaked | length) bench record\(s\) \(($leaked | to json -r)\), wanted zero (work#1538)"
+    }
+    print 'feed whole: 0 records of this run'
     for category in [painpoint note deferred] {
         let res = (feed $bin $sock $run_id $category)
         if $res.exit_code != 0 {
             print -e ($res.stderr | str trim | str substring 0..400)
             fail $"feed read of the ($category) category failed (rc ($res.exit_code))"
         }
-        let rows = (own $res $run_id)
-        let want = ($texts | get $category)
-        if (($rows | length) != 1) or (($rows.0.text? | default '') != $want) or (($rows.0.category? | default '') != $category) {
-            fail $"the ($category) read returned ($rows | to json -r), wanted exactly the record ($want)"
+        let leaked = (own $res $run_id)
+        if ($leaked | length) != 0 {
+            fail $"the ($category) feed of this run leaked ($leaked | length) bench record\(s\) \(($leaked | to json -r)\), wanted zero (work#1538)"
         }
-        print $"feed ($category): ($rows | length) record"
+        print $"feed ($category): 0 records of this run"
     }
-
-    # The whole feed of this run carries the three, each under its name.
-    let res = (feed $bin $sock $run_id '')
-    let rows = (own $res $run_id)
-    let categories = ($rows | get category | sort)
-    if $res.exit_code != 0 or (($rows | length) != 3) or ($categories != [deferred note painpoint]) {
-        fail $"the whole feed of this run read ($rows | to json -r), wanted one record per category"
-    }
-    print 'probe-48: ok — painpoint, note and deferred record and read back by name'
+    print 'probe-48: ok — painpoint, note and deferred record and read back by name through list; the feed hides the bench run whole and per category'
 }

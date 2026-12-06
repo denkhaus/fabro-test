@@ -1,6 +1,6 @@
 digraph ObservationCategoriesProbe {
     graph [
-        goal="The three observation categories travel the stage door and the feed: painpoint, note and the deferred category (denkhaus/work#1775) record from a script stage and the feed serves each by name",
+        goal="The three observation categories travel the stage door, the list door and the feed: painpoint, note and the deferred category (denkhaus/work#1775) record from a script stage, observation list serves each by name and the feed hides the bench run (work#1538)",
         default_max_retries=0,
         stall_timeout="5m"
     ]
