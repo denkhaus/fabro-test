@@ -555,7 +555,7 @@ def work-cli-checks []: nothing -> list<record> {
     let body = $"work-cli probe body ($tag)\nsecond line of the same body"
     let reason = 'work-cli probe: closed by the bench in the same run'
 
-    let created = ($body | ^$fabro work --server (server) create --project $project --title $title --body-file - --label cli-test --label $"bench=($tag)" --json | complete)
+    let created = ($body | ^$fabro work --server (server) create --project $project --title $title --body-file - --label cli-test --label $"bench=($tag)" --priority 2 --type task --json | complete)
     let key = (if $created.exit_code == 0 {
         $created.stdout | from json | get -o itemKey | default ''
     } else {
@@ -646,7 +646,7 @@ def work-cli-checks []: nothing -> list<record> {
     # close). Both resolve FABRO_BIN like the rows above: a binary that
     # predates the verb or the refusal reports itself.
     let parts_body = "work-cli task-list probe\n\n- [ ] part one stays open\n- [x] part two is done"
-    let parts = ($parts_body | ^$fabro work --server (server) create --project $project --title $"work-cli task-list probe ($tag)" --body-file - --label cli-test --label $"bench=($tag)" --json | complete)
+    let parts = ($parts_body | ^$fabro work --server (server) create --project $project --title $"work-cli task-list probe ($tag)" --body-file - --label cli-test --label $"bench=($tag)" --priority 2 --type task --json | complete)
     let parts_key = (if $parts.exit_code == 0 { $parts.stdout | from json | get -o itemKey | default '' } else { '' })
     let parts_why = (if ($parts_key | is-empty) {
         $"create failed: exit ($parts.exit_code) — ($parts.stderr | str trim | str substring 0..200)"
@@ -1423,7 +1423,7 @@ def proof-ensure []: nothing -> nothing {
     mut filed = 0
     while $open < $PROOF_POOL {
         let n = ($open + 1)
-        let created = (do { ^$FABRO work --server (server) create --project 'fabro-proof' --title $PROOF_TITLE --body $PROOF_BODY --lane proof --json } | complete)
+        let created = (do { ^$FABRO work --server (server) create --project 'fabro-proof' --title $PROOF_TITLE --body $PROOF_BODY --lane proof --priority 2 --type task --json } | complete)
         if $created.exit_code != 0 {
             fail $"proof-ensure: filing proof item ($n) failed: ($created.stderr | str trim | str substring 0..200)"
         }
@@ -1480,7 +1480,7 @@ def probe25-target-ensure []: nothing -> nothing {
     }
     # A new p1 item per run: the only free prio:p1 item of the lane, so
     # the grant is deterministic (facet 23 released its claim earlier).
-    let created = (do { ^$FABRO work --server (server) create --project fabro-proof --title $TITLE --body $BODY --lane proof --priority 1 --json } | complete)
+    let created = (do { ^$FABRO work --server (server) create --project fabro-proof --title $TITLE --body $BODY --lane proof --priority 1 --type task --json } | complete)
     if $created.exit_code != 0 {
         fail $"probe25-target-ensure: filing the roundtrip target failed: ($created.stderr | str trim | str substring 0..200)"
     }
