@@ -1,0 +1,35 @@
+_version = 1
+
+[workflow]
+graph = "workflow.fabro"
+
+[run.scm]
+provider = "github"
+owner = "denkhaus"
+repository = "fabro-test"
+
+# The bench toolchain environment, repo-declared (ADR-0042, the fabro
+# line's develop pattern): the engine cooks this image at run init from
+# the checkout — .fabro/Dockerfile carries nushell 0.117.0 for the
+# pure-nu probe scripts (the 2026-09-27 port). The build declaration
+# overrides the server catalog entry of the same id layer by layer.
+# Needed here because arm 2's fired run EXECUTES: the catalog's
+# toolchain entry is inert by design (the work#1252 rule), so the run
+# cooks from this declaration.
+[environments.toolchain]
+provider = "docker"
+
+[environments.toolchain.image]
+dockerfile = { path = "../../Dockerfile" }
+
+# probe-60 (denkhaus/work#2169): the carrier of the claim_pool declared
+# fire condition. The scratch automation bench-pool-probe points at
+# this workflow; the declaration names the proof lane's pool, so the
+# scheduler reads THAT pool through the fire-time grant guards. The
+# guard arms (lock every free item -> the slot skips with reason
+# worklist_empty and zero runs; free one item -> the slot fires) live
+# in the workbench's pool-guard-skip-check — they are operator doors
+# (the lock is a user operation), never run tools.
+[[schedule.when_empty]]
+kind = "claim_pool"
+lanes = ["proof"]
