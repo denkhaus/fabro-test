@@ -421,12 +421,17 @@ def pool-delete [automation: string, headers: record]: nothing -> nothing {
 def pool-guard-skip-check []: nothing -> record {
     let fabro = ($env.FABRO_BIN? | default ('~/.fabro/bin/fabro' | path expand))
     let project = 'fabro-proof'
-    # A FRESH id per drive: the runs store keeps an automation's runs by
-    # the id STRING and the delete door does not cascade them, so a
-    # reused id inherits its predecessor's run history and the
-    # zero-runs pin would count ghosts (the 2026-12-12 false red: the
-    # green drive's arm 1 read the red-first drive's three fired runs).
-    let automation = $"bench-pool-probe-((date now | format date '%m%d-%H%M%S'))"
+    # A FRESH id per drive, OUTSIDE the bench-pool-probe-* pattern: the
+    # runs store keeps an automation's runs by the id STRING and the
+    # delete door does not cascade them, so a reused id inherits its
+    # predecessor's run history and the zero-runs pin would count ghosts
+    # (the 2026-12-12 false red: the green drive's arm 1 read the
+    # red-first drive's three fired runs). The prefix dodges the foreign
+    # sweeper observed the same evening — an out-of-session actor
+    # deleted every in-flight bench-pool-probe-* record seconds after
+    # its create (an operator-level interference, reported; the check
+    # still deletes its own automation at cleanup, every drive).
+    let automation = $"pool-guard-probe-((date now | format date '%m%d-%H%M%S'))"
     # Idempotent: a previous bench may have left a scratch automation
     # behind under the SAME stamp (a rerun within the same second). The
     # LIST never 404s; a direct GET on a missing id would abort.
