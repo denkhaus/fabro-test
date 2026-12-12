@@ -252,6 +252,23 @@ const PROBES = [
     # workflow is both the registration carrier and the automation's
     # fired workflow.
     [probe-60-pool-guard-skip succeeded]
+    # probe-61 (denkhaus/work#2172): the mark door enforces the verdict
+    # transition table and reads the writer's DECLARATION ([run.grants]
+    # verdict_fields, probe-46's pattern). The agent stage creates two
+    # pending scratch targets (the probe-04 run-tools pattern); the
+    # script stages drive the legs over the channel CLI: the first
+    # mark, the SAME-VALUE re-mark refused 409 verdict_settled (the
+    # core pin — the pre-#2172 door was last-write-wins), parked takes
+    # any verdict, and the grammar legs (verified-on-closable 400, the
+    # undeclared field 403, the unknown target 404).
+    [probe-61-verdict-transition succeeded]
+    # probe-62 (denkhaus/work#2167): the merger's worklist serves the
+    # run the writer settled — this workflow declares the merge field,
+    # marks a TERMINAL scratch run merge=enabled, and the queue reads
+    # (the settled read; the requires-narrowed closing-pass read) serve
+    # it. The same-field --requires is pinned as the teaching refusal.
+    # The PR-decoration half is fabro-side unit-tested (run_summary_store).
+    [probe-62-merger-worklist-fold succeeded]
 ]
 
 # Cross-repo probes (facets 53/54): the name -> run target the create
