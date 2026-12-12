@@ -361,6 +361,20 @@ def idle-skip-reason [deadline: datetime, automation: string]: nothing -> string
     $skip_reason
 }
 
+# The scratch automation's delete with the loud refusal (the check's
+# cleanup arm): `http delete` inside try/catch — a refusal (an active
+# run, a lost If-Match race) must name itself in the drive log, never
+# vanish into a discarded `do -i`.
+def pool-delete [automation: string, headers: record]: nothing -> nothing {
+    let gone = (try {
+        http delete --headers $headers $"((server))/api/v1/automations/($automation)"
+        'deleted'
+    } catch {|err| $"refused: ($err.msg | str substring 0..140)" })
+    if $gone != 'deleted' {
+        print -e $"== probe-60: cleanup — the scratch automation ($automation) refused the delete — ($gone)"
+    }
+}
+
 # The fire-time grant guards (denkhaus/work#2169, facet 60): the
 # claim_pool worklist read ([[schedule.when_empty]] kind = "claim_pool")
 # and the grant walk (work_next) must answer the same question with the
@@ -385,15 +399,26 @@ def idle-skip-reason [deadline: datetime, automation: string]: nothing -> string
 def pool-guard-skip-check []: nothing -> record {
     let fabro = ($env.FABRO_BIN? | default ('~/.fabro/bin/fabro' | path expand))
     let project = 'fabro-proof'
-    let automation = 'bench-pool-probe'
-    # Idempotent: a previous bench (or this one after a failure) may have
-    # left the scratch automation behind. The LIST never 404s; a direct
-    # GET on a missing id would abort the check.
+    # A FRESH id per drive: the runs store keeps an automation's runs by
+    # the id STRING and the delete door does not cascade them, so a
+    # reused id inherits its predecessor's run history and the
+    # zero-runs pin would count ghosts (the 2026-12-12 false red: the
+    # green drive's arm 1 read the red-first drive's three fired runs).
+    let automation = $"bench-pool-probe-((date now | format date '%m%d-%H%M%S'))"
+    # Idempotent: a previous bench may have left a scratch automation
+    # behind under the SAME stamp (a rerun within the same second). The
+    # LIST never 404s; a direct GET on a missing id would abort.
     let existing = (http get --headers (auth-header) $"((server))/api/v1/automations" | get data | get id)
     if ($automation in $existing) {
         let stale = (http get --headers (auth-header) $"((server))/api/v1/automations/($automation)")
         let stale_headers = ((auth-header) | merge {"If-Match": $"\"($stale.revision)\""})
-        let _ = (do -i { http delete --headers $stale_headers $"((server))/api/v1/automations/($automation)" })
+        let stale_gone = (try {
+            http delete --headers $stale_headers $"((server))/api/v1/automations/($automation)"
+            'deleted'
+        } catch {|err| $"refused: ($err.msg | str substring 0..120)" })
+        if $stale_gone != 'deleted' {
+            print -e $"== probe-60: the stale scratch automation ($automation) refused the delete — ($stale_gone)"
+        }
     }
     # The pool must HOLD work before the locks: an empty pool would skip
     # on the old read too and prove nothing. proof-ensure is the
@@ -459,7 +484,7 @@ def pool-guard-skip-check []: nothing -> record {
             let why = ($topped.stderr | str trim | str substring 0..140)
             let last = (http get --headers (auth-header) $"((server))/api/v1/automations/($automation)")
             let delete_headers = ((auth-header) | merge {"If-Match": $"\"($last.revision)\""})
-            let _ = (do -i { http delete --headers $delete_headers $"((server))/api/v1/automations/($automation)" })
+            let _ = (pool-delete $automation $delete_headers)
             return {facet: 'probe-60-pool-guard-skip', ok: false, detail: $"arm 2 top-up failed: ($why)"}
         }
         $freed_by = 'top-up'
@@ -508,10 +533,14 @@ def pool-guard-skip-check []: nothing -> record {
 
     # CLEANUP either way — the automation first (no more scheduled ticks
     # while the locks lift), then every lock this check placed. The
-    # arm-2 unlock repeats harmlessly (unlock is idempotent).
+    # arm-2 unlock repeats harmlessly (unlock is idempotent). A refused
+    # delete prints loud: a leaked scratch automation keeps firing every
+    # minute on the bench stack (the pin id is unique per drive, so a
+    # leak never pollutes the NEXT drive's counts — but it is still a
+    # leak the operator must see).
     let last = (http get --headers (auth-header) $"((server))/api/v1/automations/($automation)")
     let delete_headers = ((auth-header) | merge {"If-Match": $"\"($last.revision)\""})
-    let _ = (do -i { http delete --headers $delete_headers $"((server))/api/v1/automations/($automation)" })
+    let _ = (pool-delete $automation $delete_headers)
     for k in $placed {
         let _ = (do { ^$fabro work --server (server) unlock --project $project $k } | complete)
     }
