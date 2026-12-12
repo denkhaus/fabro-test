@@ -421,16 +421,16 @@ def pool-delete [automation: string, headers: record]: nothing -> nothing {
 def pool-guard-skip-check []: nothing -> record {
     let fabro = ($env.FABRO_BIN? | default ('~/.fabro/bin/fabro' | path expand))
     let project = 'fabro-proof'
-    # A FRESH id per drive, OUTSIDE the bench-pool-probe-* pattern: the
+    # A FRESH id per drive, carried through CREATE and every poll: the
     # runs store keeps an automation's runs by the id STRING and the
     # delete door does not cascade them, so a reused id inherits its
     # predecessor's run history and the zero-runs pin would count ghosts
     # (the 2026-12-12 false red: the green drive's arm 1 read the
-    # red-first drive's three fired runs). The prefix dodges the foreign
-    # sweeper observed the same evening — an out-of-session actor
-    # deleted every in-flight bench-pool-probe-* record seconds after
-    # its create (an operator-level interference, reported; the check
-    # still deletes its own automation at cleanup, every drive).
+    # red-first drive's three fired runs). The create body once carried
+    # a hardcoded id beside stamped polls — the drive then invented an
+    # 'automation gone' skip and leaked the real record, which kept
+    # firing on the freed pool (the 15-run runaway). Create and polls
+    # ride the SAME $automation, everywhere.
     let automation = $"pool-guard-probe-((date now | format date '%m%d-%H%M%S'))"
     # Idempotent: a previous bench may have left a scratch automation
     # behind under the SAME stamp (a rerun within the same second). The
@@ -489,7 +489,7 @@ def pool-guard-skip-check []: nothing -> record {
     print $"== probe-60: arm 1 — ($placed | length) lock\(s\) placed, ($held) live-claim hold\(s\), pool fully guarded"
     let _ = (http post --headers (auth-header) -t 'application/json'
         $"((server))/api/v1/automations"
-        ({id: 'bench-pool-probe', name: 'bench-pool-probe', environment_id: 'toolchain',
+        ({id: $automation, name: $automation, environment_id: 'toolchain',
           work_project: 'fabro-proof',
           target: {kind: 'git', repo: 'denkhaus/fabro-test', branch: 'main'}, workflow: 'probe-60-pool-guard-skip',
           on_overlap: 'skip',
