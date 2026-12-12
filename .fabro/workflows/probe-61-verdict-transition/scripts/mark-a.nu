@@ -33,7 +33,7 @@ def door [argv: list<string>]: nothing -> any {
     let err = ($res.stderr | str trim)
     let skew = ($err | str contains 'unrecognized subcommand') or ($err | str contains 'unexpected argument')
     if $skew and $res.exit_code != 0 {
-        fail $"the pinned CLI predates the mark verb — pin the toolchain (the probe-35/37 skew class): ($err | str substring 0..240)"
+        fail $"the pinned CLI predates the mark verb — pin the toolchain \(the probe-35/37 skew class\): ($err | str substring 0..240)"
     }
     $res
 }

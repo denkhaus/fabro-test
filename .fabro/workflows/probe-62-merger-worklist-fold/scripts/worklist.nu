@@ -37,7 +37,7 @@ def door [argv: list<string>]: nothing -> any {
     let err = ($res.stderr | str trim)
     let skew = ($err | str contains 'unrecognized subcommand') or ($err | str contains 'unexpected argument')
     if $skew and $res.exit_code != 0 {
-        fail $"the pinned CLI predates the mark/queue verbs — pin the toolchain (the probe-35/37 skew class): ($err | str substring 0..240)"
+        fail $"the pinned CLI predates the mark/queue verbs — pin the toolchain \(the probe-35/37 skew class\): ($err | str substring 0..240)"
     }
     $res
 }
@@ -106,7 +106,7 @@ def main []: nothing -> nothing {
     let q2_rec = (try { $q2.stdout | from json } catch { null })
     let hits2 = ($q2_rec | get -o data | default [] | where {|e| (($e | get -o run | get -o id | default '') == $target) })
     if ($hits2 | is-not-empty) {
-        fail $"the PR-LESS target was SERVED by the closable worklist — the PR-presence invariant is gone (the merger would be handed an unmergeable packet): ($q2.stdout | str trim | str substring 0..300)"
+        fail $"the PR-LESS target was SERVED by the closable worklist — the PR-presence invariant is gone \(the merger would be handed an unmergeable packet\): ($q2.stdout | str trim | str substring 0..300)"
     }
     print 'worklist: the requires-narrowed read correctly EXCLUDES the PR-less run (the PR-presence invariant)'
 
