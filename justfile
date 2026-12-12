@@ -39,9 +39,9 @@ probe name expect="":
 
 # Targeted multi-probe drive (no board clean between probes; sweeps at
 # start, exactly once — the WORKBENCH_ONLY wiring, one executor).
-#   just probes probe-61-verdict-transition,probe-62-merger-worklist-fold
+#   just drive probe-61-verdict-transition,probe-62-merger-worklist-fold
 # Same serialization caveat as `probe`: one drive at a time.
-probes names:
+drive names:
     WORKBENCH_ONLY={{names}} nu scripts/workbench.nu
 
 # List available probe workflows.
