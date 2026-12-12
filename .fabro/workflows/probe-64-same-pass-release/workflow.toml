@@ -1,0 +1,39 @@
+_version = 1
+
+[workflow]
+graph = "workflow.fabro"
+
+[run.model]
+provider = "zai"
+name = "glm-4.7"
+
+[run.scm]
+provider = "github"
+owner = "denkhaus"
+repository = "fabro-test"
+
+# probe-64 (denkhaus/work#2167/#2168, fabro PRs #962/#964): this
+# workflow's runs are the VERDICT WRITER of the same-pass release poll —
+# the writer marks the claim-carrying terminal scratch run `refused`
+# and the reconciler releases the claim in the same pass (the store-side
+# release arms run regardless of tracker availability — the dark-forge
+# posture, PR #964).
+[run.grants]
+verdict_fields = ["closable"]
+
+# The run-tools family the targets stage drives (probe-04's pattern):
+# without this run-level switch the x.fabro_tools node attribute names
+# tools the engine never registers.
+[run.agent]
+fabro_tools = true
+
+# The bench toolchain environment, repo-declared (ADR-0042, the fabro
+# line's develop pattern): the engine cooks this image at run init from
+# the checkout — .fabro/Dockerfile carries nushell 0.117.0 for the
+# pure-nu probe scripts (the 2026-09-27 port). The build declaration
+# overrides the server catalog entry of the same id layer by layer.
+[environments.toolchain]
+provider = "docker"
+
+[environments.toolchain.image]
+dockerfile = { path = "../../Dockerfile" }
