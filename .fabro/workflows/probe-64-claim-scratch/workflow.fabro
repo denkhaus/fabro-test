@@ -1,0 +1,16 @@
+digraph Probe64ClaimScratch {
+    graph [goal="Claim the bench's p1 target and end — the claim is held post-terminal (run ends are claim-blind, work#1774)", default_max_retries=0, stall_timeout="5m"]
+    start [shape=Mdiamond]
+    exit  [shape=Msquare]
+    claim [
+        label="Claim: fabro_work_next, the p1 target",
+        prompt="@prompts/claim.md",
+        output_schema="routing",
+        output_retries=2,
+        max_visits=3,
+        x.fabro_tools="fabro_work_next,fabro_run_get",
+        x.tools="read_file"
+    ]
+    start -> claim [label="Go"]
+    claim -> exit [label="Claimed"]
+}

@@ -271,6 +271,13 @@ const PROBES = [
     # refusal. The PR-decoration half is fabro-side unit-tested
     # (run_summary_store).
     [probe-62-merger-worklist-fold succeeded]
+    # probe-64 (denkhaus/work#2167/#2168, PRs #962/#964): the same-pass
+    # release poll — a terminal run's held claim (run ends are
+    # claim-blind) gets a closable=refused verdict from this run's
+    # writer and the reconciler releases the claim within its declared
+    # 30s pass (store-side, dark-forge-safe). The p1 target is filed by
+    # g4-target-ensure before the run.
+    [probe-64-same-pass-release succeeded]
 ]
 
 # Cross-repo probes (facets 53/54): the name -> run target the create
@@ -731,6 +738,16 @@ def platform-checks []: nothing -> list<record> {
     # the adjudicator batch) — see batch-size-check.
     $rows = ($rows | append (batch-size-check))
 
+    # The shrunk adjudicator shape admits (denkhaus/work#2171): the
+    # graph is a FABRO-repo asset, so the check is a HOST-TREE pin (the
+    # lane-pin precedent) with the admission inside the server
+    # container — the engine's own binary, the one that admits every
+    # run. See adjudicator-shape-check.
+    $rows = ($rows | append (adjudicator-shape-check))
+
+    # The run re-lane door (denkhaus/work#2154 Part E) — see relane-check.
+    $rows = ($rows | append (relane-check))
+
     $rows = ($rows | append (work-cli-checks))
     $rows = ($rows | append (lane-pin-checks))
     $rows
@@ -790,6 +807,110 @@ def batch-size-check []: nothing -> record {
         facet:  'P1 the engine vocabulary accepts x.batch_size'
         ok:     (($admitted.exit_code == 0) and ($zero.exit_code != 0) and $zero_named)
         detail: $"admitted graph rc=(($admitted.exit_code)); zero graph rc=(($zero.exit_code)), refusal names batch_size_positive=($zero_named)"
+    }
+}
+
+# The shrunk adjudicator shape admits (denkhaus/work#2171): the
+# adjudicator graph is a FABRO-repo asset no run sandbox holds, so the
+# check is a HOST-TREE pin (the lane-pin precedent — it proves the
+# checkout the window deploys from) with the ADMISSION inside the
+# server container: the engine's own `fabro validate` (batch-size
+# precedent — docker exec is the honest reader of what the deployed
+# binary admits), full admission incl. the @-file prompts and scripts.
+# The shape markers pin work#2171's shrink against graph-attribute
+# drift: the dispose stage (work#2176), the settle stage (work#1906)
+# and the fast path's batch of 25.
+def adjudicator-shape-check []: nothing -> record {
+    let src = '../fabro/.fabro/workflows/adjudicator'
+    if not ($src | path exists) {
+        return {facet: 'P1 the shrunk adjudicator graph admits', ok: false, detail: 'the fabro sibling checkout is missing — the host-tree pin has no tree to pin'}
+    }
+    let graph = (open $"($src)/workflow.fabro" | str join "\n")
+    let has_settle = ($graph | str contains 'Settle: sweep the stale parks')
+    let has_dispose = ($graph | str contains 'Dispose: validate the proposal')
+    let has_batch = ($graph | str contains 'x.batch_size=25')
+    let extract = 'mkdir -p /tmp/adj && rm -rf /tmp/adj/adjudicator && tar -xf - -C /tmp/adj'
+    let unpack = (do { ^tar -C ../fabro/.fabro/workflows -cf - adjudicator | ^docker exec -i fabro-lokal sh -c $extract } | complete)
+    if $unpack.exit_code != 0 {
+        return {facet: 'P1 the shrunk adjudicator graph admits', ok: false, detail: $"the graph tarball did not unpack into the container: ($unpack.stderr | str trim | str substring 0..160)"}
+    }
+    let v = (do { ^docker exec fabro-lokal fabro validate /tmp/adj/adjudicator/workflow.toml } | complete)
+    let ok = ($v.exit_code == 0) and $has_settle and $has_dispose and $has_batch
+    let why = (if $ok { '' } else { ' — ' + (($v.stderr | str trim) | str substring 0..200) })
+    {
+        facet:  'P1 the shrunk adjudicator graph admits'
+        ok:     $ok
+        detail: $"validate rc=($v.exit_code) in-container; markers settle=($has_settle) dispose=($has_dispose) batch25=($has_batch)($why)"
+    }
+}
+
+# The run re-lane door (denkhaus/work#2154 Part E, fabro PR #959): a
+# USER-AND-WORKER door — the narrow run exception to the lane-move
+# posture (work#1065) — so the bench drives it as a USER over the
+# facade HTTP (the work-cli-checks precedent's host half; the door has
+# no CLI verb yet, and the facade here is the server API, never a
+# tracker-native CLI). Arms: (a) a misrouted specimen (lane label on)
+# re-lanes to the FIXED placement — every lane label off, the `ops`
+# topic label on — and the mandatory evidence sentence lands as the
+# provenance-marked audit comment on the item's comment channel; (b)
+# the operator LOCK WINS: a locked item answers 409 (`item_locked`)
+# before any tracker call; (c) the placement is fixed, so a second
+# relane on the already-ops item is the door's IDEMPOTENT answer — 200
+# with its own audit line (pinned as the real answer, not an
+# assumption). The specimen is closed again either way (bench hygiene).
+def relane-check []: nothing -> record {
+    let project = 'fabro-proof'
+    let tag = (date now | format date '%m%d-%H%M%S')
+    let fabro = ($env.FABRO_BIN? | default ('~/.fabro/bin/fabro' | path expand))
+    let red = {|why: string| {facet: 'P4 work relane: the fixed placement, the lock wins, the idempotent re-answer', ok: false, detail: $why} }
+    # The misrouted specimen: filed INTO the proof lane, so the door
+    # has a lane label to remove.
+    let created = ($"Relane specimen ($tag): filed into the proof lane so the re-lane door has a misroute to fix." | ^$fabro work --server (server) create --project $project --title $"relane probe ($tag)" --body-file - --lane proof --label cli-test --label $"bench=($tag)" --priority 2 --type task --json | complete)
+    if $created.exit_code != 0 {
+        return (do $red $"the specimen create failed: ($created.stderr | str trim | str substring 0..160)")
+    }
+    let key = ($created.stdout | from json | get -o itemKey | default '')
+    if ($key | is-empty) {
+        return (do $red 'the specimen create lost its item key')
+    }
+    # (a) the relane to the fixed placement
+    let evidence = $"bench probe ($tag): the item was filed into the proof lane while its fix lives outside the repository — an unambiguous misroute for the door to fix."
+    let r1 = (http post --headers (auth-header) -t 'application/json' $"((server))/api/v1/projects/($project)/work-items/relane" ({itemKey: $key, evidence: $evidence} | to json -r))
+    let labels = ($r1 | get -o labels | default [])
+    let lane_off = (($labels | where {|l| ($l | str starts-with 'lane:') } | length) == 0)
+    let ops_on = ('ops' in $labels)
+    let comments = (do { ^$fabro work --server (server) comments --project $project $key --json } | complete)
+    let audit = (try { $comments.stdout | from json | get -o comments | default [] } catch { [] })
+    let audit_ok = ($audit | any {|cm|
+        let body = ($cm | get -o body | default '')
+        ($body | str contains 'Re-laned to the operator queue') and ($body | str contains 'via fabro user')
+    })
+    let arm_a = ($r1 != null) and $lane_off and $ops_on and $audit_ok
+    # (b) the lock wins: 409 item_locked BEFORE any tracker call
+    let _ = (do { ^$fabro work --server (server) lock --project $project $key --json } | complete)
+    let r2 = (try {
+        http post --headers (auth-header) -t 'application/json' $"((server))/api/v1/projects/($project)/work-items/relane" ({itemKey: $key, evidence: $evidence} | to json -r)
+        'ACCEPTED'
+    } catch {|err| $"REFUSED ($err.msg)" })
+    let lock_wins = ($r2 != 'ACCEPTED') and (($r2 | str contains '409') or ($r2 | str contains 'operator lock'))
+    # the lock lifts again — the door's answer is the pin, not a stranded lock
+    let _ = (do { ^$fabro work --server (server) unlock --project $project $key } | complete)
+    # (c) the placement is fixed: the second relane on the already-ops
+    # item — the real answer pinned (200, the audit line again)
+    let r3 = (http post --headers (auth-header) -t 'application/json' $"((server))/api/v1/projects/($project)/work-items/relane" ({itemKey: $key, evidence: $evidence} | to json -r))
+    let labels3 = ($r3 | get -o labels | default [])
+    let still_fixed = ((($labels3 | where {|l| ($l | str starts-with 'lane:') } | length) == 0) and ('ops' in $labels3))
+    let comments3 = (do { ^$fabro work --server (server) comments --project $project $key --json } | complete)
+    let audit3 = (try { $comments3.stdout | from json | get -o comments | default [] } catch { [] })
+    let audit_count = ($audit3 | where {|cm| (($cm | get -o body | default '') | str contains 'Re-laned to the operator queue') } | length)
+    let idempotent = ($r3 != null) and $still_fixed and ($audit_count >= 2)
+    # bench hygiene: the specimen closes again (the item did its job)
+    let _ = (do { ^$fabro work --server (server) close --project $project $key --reason 'bench hygiene: the relane specimen closes after the drive' } | complete)
+    let ok = $arm_a and $lock_wins and $idempotent
+    {
+        facet:  'P4 work relane: the fixed placement, the lock wins, the idempotent re-answer'
+        ok:     $ok
+        detail: $"($key): placement lane-off+ops=($arm_a) | locked relane 409=($lock_wins) | second relane idempotent, audit lines=($audit_count)=($idempotent)"
     }
 }
 
@@ -989,6 +1110,9 @@ def probe-run [name: string, expect: string, bench_id: string]: nothing -> recor
     }
     if $name starts-with 'probe-25' {
         probe25-target-ensure
+    }
+    if $name starts-with 'probe-64' {
+        g4-target-ensure $bench_id
     }
     # probe scripts execute nu in the sandbox — test-local (buildpack-deps)
     # ships no nushell; the toolchain env has nu via mise shims.
@@ -1696,6 +1820,22 @@ def proof-ensure []: nothing -> nothing {
     if $live > 0 {
         print $"proof-ensure: ($live) live claims on fabro-proof — orphan arm heals in 30m or less if stuck"
     }
+}
+
+# probe-64's claim target: a fresh prio:p1 item of the proof lane,
+# filed right before the run (probe25-target-ensure's determinism —
+# fabro_work_next grants the highest-priority free item, so the fresh
+# p1 is the one the claim scratch gets). The item stays open: the claim
+# releases around it. Uniquely titled per bench id, so a rerun never
+# grants a stale specimen.
+def g4-target-ensure [bench_id: string]: nothing -> nothing {
+    project-ensure
+    let created = (do { ^$FABRO work --server (server) create --project 'fabro-proof' --title $"[proof] bench g4 release item ($bench_id)" --body "G4 release-poll target: claimed by the probe-64 claim scratch, refused by the writer, released by the reconciler (work#2167/#2168)." --lane proof --priority 1 --type task --json } | complete)
+    if $created.exit_code != 0 {
+        fail $"g4-target-ensure: filing the p1 target failed: ($created.stderr | str trim | str substring 0..200)"
+    }
+    let key = ($created.stdout | from json | get -o itemKey | default '')
+    print $"g4-target-ensure: the p1 target is ($key)"
 }
 
 # probe-25's claim target (rescue 2026-10-27, denkhaus/work#991): the

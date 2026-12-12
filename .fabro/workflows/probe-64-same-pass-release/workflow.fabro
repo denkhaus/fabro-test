@@ -1,0 +1,27 @@
+digraph Probe64SamePassRelease {
+    graph [goal="A refused verdict releases a terminal run's held claim within one reconciler pass — the same-pass fix (denkhaus/work#2167/#2168)", default_max_retries=0, stall_timeout="8m"]
+    start [shape=Mdiamond]
+    exit  [shape=Msquare]
+    targets [
+        label="Target: one claim-carrying terminal run",
+        prompt="@prompts/targets.md",
+        output_schema="routing",
+        output_retries=2,
+        max_visits=3,
+        x.fabro_tools="fabro_workflow_version_create,fabro_run_create,fabro_run_get,fabro_run_wait",
+        x.tools="read_file"
+    ]
+    release [
+        label="Release poll: mark refused, watch the ledger",
+        shape=parallelogram,
+        script="nu .fabro/workflows/probe-64-same-pass-release/scripts/release-poll.nu",
+        stdin_source="target_id",
+        timeout="420s",
+        max_retries=0,
+        // A red poll must end the run AT the stage (the probe-44 pin).
+        on_failure="exit"
+    ]
+    start -> targets [label="Go"]
+    targets -> release [label="Target terminal"]
+    release -> exit [label="Claim released"]
+}
