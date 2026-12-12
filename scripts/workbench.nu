@@ -327,13 +327,13 @@ def retire-park [run_id: string]: nothing -> nothing {
 #
 # The lifecycle chain per refused run (the deletion-blocker matrix on
 # the current server): force-delete, and for the refusals — a
-# non-terminal run is CANCELLED then re-deleted (run_active), a run
-# whose observations are untriaged is ARCHIVED (the ADR-0057 archive
-# disposition hides it; the triager is the only untriaged path and the
-# local stack runs no triager). What STILL refuses (live claims, parks
-# without archive) is the fail-honest surface: ALARM, exit 1 — the
-# claims are the release door's business (work#1774), never the
-# sweep's.
+# non-terminal run is CANCELLED then re-deleted (run_active); every
+# other refusal (untriaged observations, publish_without_pr, ...) rides
+# the ADR-0057 ARCHIVE disposition — archiving hides the run from the
+# board and the debris keeps its blockers on the record. What still
+# refuses (the archive door itself declining — a live claim's run) is
+# the fail-honest surface: ALARM, exit 1 — the claims are the release
+# door's business (work#1774), never the sweep's.
 #
 # Fail-honest: a door ERROR (5xx, transport) surfaces and fails the
 # drive; per-run refusals ride the chain above and what remains fails
@@ -363,15 +363,19 @@ def board-clean-ids [ids: list<string>]: nothing -> record {
             } else {
                 $stuck = ($stuck | append $rid)
             }
-        } else if ('untriaged_observations' in $codes) {
+        } else {
+            # Every other delete refusal (untriaged observations,
+            # publish_without_pr, ...) rides the ADR-0057 archive
+            # disposition: archiving hides the run from the board; the
+            # debris keeps its blockers on the record. Only an archive
+            # refusal (a live claim's run — the release door's case)
+            # stays stuck and surfaces.
             let a = (http post --headers (auth-header) -t 'application/json' $"((server))/api/v1/runs/($rid)/archive" '{}')
             if ($a | get -o id | default '') != '' {
                 $archived = ($archived + 1)
             } else {
                 $stuck = ($stuck | append $rid)
             }
-        } else {
-            $stuck = ($stuck | append $rid)
         }
     }
     {deleted: $deleted, cancelled: $cancelled, archived: $archived, stuck: $stuck}
