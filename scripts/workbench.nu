@@ -310,9 +310,13 @@ def retire-park [run_id: string]: nothing -> nothing {
 
 # Kanban hygiene (user directive): the board shows ONLY this bench's runs.
 # EVERY drive sweeps at start — the full round, the WORKBENCH_ONLY branch
-# and the single `main probe` alike: a targeted drive that skips the sweep
-# accumulates ghost runs and submitted scratch targets (the probe-61/64
-# wave piled both up before the sweep-at-start wiring, 2026-12-12).
+# and the single `main probe` alike, EXACTLY ONCE per invocation, before
+# the first probe: never between probes or arms (probes legitimately
+# chain state across their own runs — probe-61/62 read their scratch
+# targets in later stages, probe-04 waits on its child, the mini legs
+# chain). A targeted drive that skips the sweep accumulates ghost runs
+# and submitted scratch targets (the probe-61/64 wave piled both up
+# before the sweep-at-start wiring, 2026-12-12).
 #
 # CONCURRENCY CAVEAT: targeted drives MUST stay serialized — one drive at
 # a time. The sweep deletes IN-FLIGHT runs, so a second drive starting
@@ -321,12 +325,64 @@ def retire-park [run_id: string]: nothing -> nothing {
 # is now written here. (The operator may lift this when the sweep learns
 # to spare labeled in-flight runs.)
 #
-# Fail-honest: a failed list or delete surfaces as an ALARM and fails the
-# drive — a silently dirty board poisons every row's board-dependent
-# assertions downstream.
+# The lifecycle chain per refused run (the deletion-blocker matrix on
+# the current server): force-delete, and for the refusals — a
+# non-terminal run is CANCELLED then re-deleted (run_active), a run
+# whose observations are untriaged is ARCHIVED (the ADR-0057 archive
+# disposition hides it; the triager is the only untriaged path and the
+# local stack runs no triager). What STILL refuses (live claims, parks
+# without archive) is the fail-honest surface: ALARM, exit 1 — the
+# claims are the release door's business (work#1774), never the
+# sweep's.
+#
+# Fail-honest: a door ERROR (5xx, transport) surfaces and fails the
+# drive; per-run refusals ride the chain above and what remains fails
+# the drive with the ids named.
+def board-clean-ids [ids: list<string>]: nothing -> record {
+    mut deleted = 0
+    mut cancelled = 0
+    mut archived = 0
+    mut stuck = []
+    let body = ({ run_ids: $ids, force: true } | to json -r)
+    let deleted_res = (http post --headers (auth-header) -t 'application/json' $"((server))/api/v1/runs/delete" $body)
+    let refused = ($deleted_res | get -o results | default [] | where {|r| ($r | get -o ok | default false) == false } | get run_id)
+    for rid in $refused {
+        let info = (http get --headers (auth-header) $"((server))/api/v1/runs/($rid)" | get -o deletion_blockers | default [])
+        let codes = ($info | get code | default [])
+        if ('run_active' in $codes) {
+            let c = (http post --headers (auth-header) -t 'application/json' $"((server))/api/v1/runs/($rid)/cancel" '{}')
+            if ($c | get -o id | default '') != '' {
+                $cancelled = ($cancelled + 1)
+            } else {
+                $stuck = ($stuck | append $rid)
+                continue
+            }
+            let again = (http post --headers (auth-header) -t 'application/json' $"((server))/api/v1/runs/delete" ({run_ids: [$rid], force: true} | to json -r))
+            if (($again | get -o results | default [] | first | default {} | get -o ok | default false) == true) {
+                $deleted = ($deleted + 1)
+            } else {
+                $stuck = ($stuck | append $rid)
+            }
+        } else if ('untriaged_observations' in $codes) {
+            let a = (http post --headers (auth-header) -t 'application/json' $"((server))/api/v1/runs/($rid)/archive" '{}')
+            if ($a | get -o id | default '') != '' {
+                $archived = ($archived + 1)
+            } else {
+                $stuck = ($stuck | append $rid)
+            }
+        } else {
+            $stuck = ($stuck | append $rid)
+        }
+    }
+    {deleted: $deleted, cancelled: $cancelled, archived: $archived, stuck: $stuck}
+}
+
 def clean-runs []: nothing -> nothing {
     mut rounds = 0
     mut swept = 0
+    mut archived = 0
+    mut cancelled = 0
+    mut stuck_all = []
     loop {
         if $rounds > 10 {
             print -e "╔══ ALARM: the board sweep hit the 10-batch cap with runs left ══╗"
@@ -337,18 +393,21 @@ def clean-runs []: nothing -> nothing {
         $rounds = ($rounds + 1)
         let ids = (http get --headers (auth-header) $"((server))/api/v1/runs?limit=250" | get -o data | default [] | get id)
         if ($ids | is-empty) { break }
-        let body = ({ run_ids: $ids, force: true } | to json -r)
-        let deleted = (http post --headers (auth-header) -t 'application/json' $"((server))/api/v1/runs/delete" $body)
-        let failed = ($deleted | get -o results | default [] | where {|r| ($r | get -o ok | default false) == false } | length)
-        if $failed > 0 {
-            print -e $"╔══ ALARM: the board sweep failed to delete ($failed) run\(s\) ══╗"
-            print -e $"║ the board stays dirty; the drive refuses to start into it.    ║"
-            print -e $"║ delete door answer: ($deleted | to json -r | str substring 0..200)"
+        let res = (board-clean-ids $ids)
+        $swept = ($swept + ($res | get deleted))
+        $archived = ($archived + ($res | get archived))
+        $cancelled = ($cancelled + ($res | get cancelled))
+        $stuck_all = ($stuck_all | append ($res | get stuck))
+        if (($res | get stuck) | is-not-empty) {
+            print -e $"╔══ ALARM: the board sweep could not clear ($res | get stuck | length) run\(s\) ══╗"
+            print -e $"║ ids: ($res | get stuck | str join ', ' | str substring 0..200)"
+            print -e "║ the board stays dirty; the drive refuses to start into it.    ║"
+            print -e "║ live claims release through `fabro work release` (work#1774); ║"
+            print -e "║ parks archive; everything else is the operator's disposition."
             exit 1
         }
-        $swept = ($swept + ($ids | length))
     }
-    print $"== workbench: sweep at start — ($swept) run\(s\) swept in ($rounds - 1) batch\(es\); the board is clean for this drive's own runs"
+    print $"== workbench: sweep at start — ($swept) run\(s\) swept, ($cancelled) cancelled, ($archived) archived in ($rounds - 1) batch\(es\); the board is clean for this drive's own runs"
 }
 
 # Answer every pending HITL question by kind until the run is terminal.
@@ -2010,14 +2069,13 @@ def seed-ensure []: nothing -> nothing {
 def sweep-probe-children [run_id: string]: nothing -> string {
     let kids = (http get --headers (auth-header) $"((server))/api/v1/runs?limit=50" | get -o data | default [] | where {|r| (($r | get -o parent_id | default '') == $run_id) } | get id)
     if ($kids | is-empty) { return 'no scratch children' }
-    let deleted = (http post --headers (auth-header) -t 'application/json' $"((server))/api/v1/runs/delete" ({run_ids: $kids, force: true} | to json -r))
-    let failed = ($deleted | get -o results | default [] | where {|r| ($r | get -o ok | default false) == false } | length)
-    if $failed > 0 {
-        print -e $"workbench: TEARDOWN failed for ($failed) scratch child\(ren\) of ($run_id) — the board accumulates them (the clean-runs sweep catches them next drive)"
-        return $"teardown-failed ($failed)"
+    let res = (board-clean-ids $kids)
+    if (($res | get stuck) | is-not-empty) {
+        print -e $"workbench: TEARDOWN stuck on ($res | get stuck | str join ', ' | str substring 0..200) — the board accumulates them (the clean-runs sweep catches them next drive)"
+        return $"teardown-stuck ($res | get stuck | length)"
     }
-    print $"workbench: teardown — ($kids | length) scratch child\(ren\) of ($run_id) swept"
-    $"swept ($kids | length)"
+    print $"workbench: teardown — ($res | get deleted) scratch child\(ren\) deleted, ($res | get cancelled) cancelled of ($run_id)"
+    $"swept ($res | get deleted) cancelled ($res | get cancelled)"
 }
 
 # probe-64's p1 fixture item closes after the drive: the claim released
