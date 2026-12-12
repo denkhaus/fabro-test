@@ -88,6 +88,6 @@ def main []: nothing -> nothing {
         fail $"the claim of ($target) is STILL HELD 150s after the refused verdict — the same-pass release is broken (the pre-#962 lag is back, or the reconciler stopped ticking)"
     }
     let latency = ((($gone_at | into int) - ($t_mark | into int)) / 1_000_000_000 | math round --precision 1)
-    print $"release: the claim of ($target) left the ledger ($latency)s after the refused verdict (one reconciler pass = 30s)"
+    print $"release: the claim of ($target) left the ledger ($latency)s after the refused verdict — one reconciler pass is 30s"
     print 'probe-64 release-poll: the same-pass release pinned'
 }
