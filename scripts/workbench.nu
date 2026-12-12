@@ -829,12 +829,16 @@ def adjudicator-shape-check []: nothing -> record {
     let has_settle = ($graph | str contains 'Settle: sweep the stale parks')
     let has_dispose = ($graph | str contains 'Dispose: validate the proposal')
     let has_batch = ($graph | str contains 'x.batch_size=25')
-    let extract = 'mkdir -p /tmp/adj && rm -rf /tmp/adj/adjudicator && tar -xf - -C /tmp/adj'
-    let unpack = (do { ^tar -C ../fabro/.fabro/workflows -cf - adjudicator | ^docker exec -i fabro-lokal sh -c $extract } | complete)
+    # The env build references ../../Dockerfile.toolchain — ONE level
+    # above the workflows dir (.fabro/Dockerfile.toolchain in the fabro
+    # tree) — so the package travels from the .fabro level: the
+    # workflow dir plus the referenced Dockerfile, mirrored layout.
+    let extract = 'mkdir -p /tmp/adj && rm -rf /tmp/adj/workflows /tmp/adj/Dockerfile.toolchain && tar -xf - -C /tmp/adj'
+    let unpack = (do { ^tar -C ../fabro/.fabro -cf - workflows/adjudicator Dockerfile.toolchain | ^docker exec -i fabro-lokal sh -c $extract } | complete)
     if $unpack.exit_code != 0 {
         return {facet: 'P1 the shrunk adjudicator graph admits', ok: false, detail: $"the graph tarball did not unpack into the container: ($unpack.stderr | str trim | str substring 0..160)"}
     }
-    let v = (do { ^docker exec fabro-lokal fabro validate /tmp/adj/adjudicator/workflow.toml } | complete)
+    let v = (do { ^docker exec fabro-lokal fabro validate /tmp/adj/workflows/adjudicator/workflow.toml } | complete)
     let ok = ($v.exit_code == 0) and $has_settle and $has_dispose and $has_batch
     let why = (if $ok { '' } else { ' — ' + (($v.stderr | str trim) | str substring 0..200) })
     {
