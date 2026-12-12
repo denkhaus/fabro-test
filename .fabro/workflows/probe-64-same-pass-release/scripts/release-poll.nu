@@ -33,9 +33,11 @@ def door [argv: list<string>]: nothing -> any {
 
 # The target's live claim, or null: `work claims --json` answers the
 # BARE array (the shape drift probe-39's record-of lesson guards on the
-# record doors; this door is an array by contract).
+# record doors; this door is an array by contract). The --server seat
+# is the WORK FACADE level (the claims verb carries no verb-level
+# --server on the sandbox pin).
 def claim-of [sock: string, target: string]: nothing -> any {
-    let c = (door ['work' 'claims' '--project' 'fabro-proof' '--json' '--server' $sock])
+    let c = (door ['work' '--server' $sock 'claims' '--project' 'fabro-proof' '--json'])
     if $c.exit_code != 0 { return null }
     let parsed = (try { $c.stdout | from json } catch { null })
     if ($parsed | describe) != 'list<any>' { return null }
