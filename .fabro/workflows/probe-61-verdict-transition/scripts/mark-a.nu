@@ -12,12 +12,11 @@
 #       last-write-wins: a failed adjudicator lap re-verdicted one run
 #       ELEVEN times inside a lap).
 #   (d) grammar legs, the probe-40 precedent: `verified` on `closable`
-#       is the 400 teaching (the verified park is a MERGE verdict);
+#       is the grammar teaching (the verified park is a MERGE verdict);
 #       `merge` is not this writer's declared field (the 403
-#       declaration teaching); an unknown target run is the 404 (the
-#       projection gate — the transition read answers pending for a
-#       run that does not exist, so the refusal must come from the
-#       existence check).
+#       declaration teaching); an unknown target run is refused (the
+#       toolchain CLI's client-side resolution or the door's projection
+#       404 — the sandbox pin decides the surface).
 # stdin: the pending scratch target run id (the targets stage's
 # context_updates.target_a).
 
@@ -99,15 +98,19 @@ def main []: nothing -> nothing {
     }
     print 'leg d2: the undeclared field is the 403 declaration teaching'
 
-    # (d3) an unknown target run: the 404 (the projection gate).
+    # (d3) an unknown target run: the refusal. Two surfaces — the
+    # toolchain CLI resolves the selector client-side ("No run found
+    # matching ... tried run ID prefix and workflow name"; the sandbox
+    # pin's binary) and the door's own projection 404. Either pins the
+    # unknown-target refusal; require the refusal itself.
     let d3 = (door ['run' 'mark' '01M0000000000000000000000' 'closable=enabled' '--json' '--server' $sock])
     if $d3.exit_code == 0 {
         fail 'leg d3: a mark on an unknown run SUCCEEDED'
     }
     let d3_err = (($d3.stderr | str trim) + ' ' + ($d3.stdout | str trim))
-    if not (($d3_err | str contains 'not found') or ($d3_err | str contains '404')) {
-        fail $"leg d3: the refusal is not the unknown-run 404: ($d3_err | str substring 0..240)"
+    if not (($d3_err | str contains 'No run found') or ($d3_err | str contains 'not found') or ($d3_err | str contains '404')) {
+        fail $"leg d3: the refusal is not the unknown-run teaching: ($d3_err | str substring 0..240)"
     }
-    print 'leg d3: the unknown target is the 404'
+    print 'leg d3: the unknown target is refused (client resolution or the door 404)'
     print 'probe-61 mark-a: legs a/b/d pinned'
 }
