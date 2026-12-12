@@ -17,7 +17,9 @@ digraph Probe62MergerWorklistFold {
         script="nu .fabro/workflows/probe-62-merger-worklist-fold/scripts/worklist.nu",
         stdin_source="target_id",
         timeout="120s",
-        max_retries=0
+        max_retries=0,
+        // A red leg must end the run AT the stage (the probe-44 pin).
+        on_failure="exit"
     ]
     start -> targets [label="Go"]
     targets -> worklist [label="Target terminal"]

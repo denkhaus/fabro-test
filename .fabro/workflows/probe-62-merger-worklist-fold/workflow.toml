@@ -20,6 +20,12 @@ repository = "fabro-test"
 [run.grants]
 verdict_fields = ["merge"]
 
+# The run-tools family the targets stage drives (probe-04's pattern):
+# without this run-level switch the x.fabro_tools node attribute names
+# tools the engine never registers.
+[run.agent]
+fabro_tools = true
+
 # The bench toolchain environment, repo-declared (ADR-0042, the fabro
 # line's develop pattern): the engine cooks this image at run init from
 # the checkout — .fabro/Dockerfile carries nushell 0.117.0 for the

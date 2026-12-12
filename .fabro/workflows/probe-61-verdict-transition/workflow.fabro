@@ -17,7 +17,11 @@ digraph Probe61VerdictTransition {
         script="nu .fabro/workflows/probe-61-verdict-transition/scripts/mark-a.nu",
         stdin_source="target_a",
         timeout="120s",
-        max_retries=0
+        max_retries=0,
+        // A red leg must end the run AT the stage (the probe-44 pin):
+        // the default route policy would take the unconditional edge
+        // and land the run succeeded past a failed assertion.
+        on_failure="exit"
     ]
     mark_b [
         label="Mark B: parked takes any verdict",
@@ -25,7 +29,8 @@ digraph Probe61VerdictTransition {
         script="nu .fabro/workflows/probe-61-verdict-transition/scripts/mark-b.nu",
         stdin_source="target_b",
         timeout="120s",
-        max_retries=0
+        max_retries=0,
+        on_failure="exit"
     ]
     start -> targets [label="Go"]
     targets -> mark_a [label="Targets live"]
