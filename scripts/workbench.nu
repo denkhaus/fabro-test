@@ -831,14 +831,23 @@ def adjudicator-shape-check []: nothing -> record {
     let has_batch = ($graph | str contains 'x.batch_size=25')
     # The env build references ../../Dockerfile.toolchain — ONE level
     # above the workflows dir (.fabro/Dockerfile.toolchain in the fabro
-    # tree) — so the package travels from the .fabro level: the
-    # workflow dir plus the referenced Dockerfile, mirrored layout.
-    let extract = 'mkdir -p /tmp/adj && rm -rf /tmp/adj/workflows /tmp/adj/Dockerfile.toolchain && tar -xf - -C /tmp/adj'
-    let unpack = (do { ^tar -C ../fabro/.fabro -cf - workflows/adjudicator Dockerfile.toolchain | ^docker exec -i fabro-lokal sh -c $extract } | complete)
+    # tree) — so the package travels from the fabro root, mirroring the
+    # layout. The ADMISSION validates the GRAPH FILE (the bench's own
+    # validator's shape): the TOML-path package collector roots at the
+    # workflow dir and refuses the parent-relative dockerfile, while
+    # the RUN admission resolves env dockerfiles against the whole
+    # checkout (ADR-0042) — the asymmetry is this comment, not a defect
+    # to drive around. The COLLECTOR roots the package at the GIT
+    # worktree (git2 discover, worktree_root): the container mirrors
+    # that too — `git init /tmp/adj` makes the discovered root /tmp/adj
+    # and the dockerfile lands inside. The graph admission is the drift
+    # pin: nodes, attributes, x.batch_size.
+    let extract = 'mkdir -p /tmp/adj && rm -rf /tmp/adj/.fabro /tmp/adj/.git && tar -xf - -C /tmp/adj && git init -q /tmp/adj'
+    let unpack = (do { ^tar -C ../fabro -cf - .fabro/workflows/adjudicator .fabro/Dockerfile.toolchain | ^docker exec -i fabro-lokal sh -c $extract } | complete)
     if $unpack.exit_code != 0 {
         return {facet: 'P1 the shrunk adjudicator graph admits', ok: false, detail: $"the graph tarball did not unpack into the container: ($unpack.stderr | str trim | str substring 0..160)"}
     }
-    let v = (do { ^docker exec fabro-lokal fabro validate /tmp/adj/workflows/adjudicator/workflow.toml } | complete)
+    let v = (do { ^docker exec fabro-lokal fabro validate /tmp/adj/.fabro/workflows/adjudicator/workflow.fabro } | complete)
     let ok = ($v.exit_code == 0) and $has_settle and $has_dispose and $has_batch
     let why = (if $ok { '' } else { ' — ' + (($v.stderr | str trim) | str substring 0..200) })
     {
