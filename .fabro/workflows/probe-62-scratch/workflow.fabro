@@ -1,0 +1,7 @@
+digraph Probe62Scratch {
+    graph [goal="One command stage: the terminal scratch run the merger worklist serves (work#2167)", default_max_retries=0, stall_timeout="5m"]
+    start [shape=Mdiamond]
+    exit  [shape=Msquare]
+    say [shape=parallelogram, script="nu -c \"print 'scratch-62-alive'\"", timeout="30s", max_retries=0]
+    start -> say -> exit
+}

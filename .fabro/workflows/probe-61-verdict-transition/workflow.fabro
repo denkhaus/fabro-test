@@ -1,0 +1,34 @@
+digraph Probe61VerdictTransition {
+    graph [goal="The mark door enforces the verdict transition table and reads the writer's declaration: the first mark, the same-value 409 verdict_settled, parked takes any verdict, the grammar legs (denkhaus/work#2172)", default_max_retries=0, stall_timeout="8m"]
+    start [shape=Mdiamond]
+    exit  [shape=Msquare]
+    targets [
+        label="Targets: two pending scratch runs",
+        prompt="@prompts/targets.md",
+        output_schema="routing",
+        output_retries=2,
+        max_visits=3,
+        x.fabro_tools="fabro_workflow_version_create,fabro_run_create,fabro_run_get",
+        x.tools="read_file"
+    ]
+    mark_a [
+        label="Mark A: first mark, same-value 409, grammar legs",
+        shape=parallelogram,
+        script="nu .fabro/workflows/probe-61-verdict-transition/scripts/mark-a.nu",
+        stdin_source="target_a",
+        timeout="120s",
+        max_retries=0
+    ]
+    mark_b [
+        label="Mark B: parked takes any verdict",
+        shape=parallelogram,
+        script="nu .fabro/workflows/probe-61-verdict-transition/scripts/mark-b.nu",
+        stdin_source="target_b",
+        timeout="120s",
+        max_retries=0
+    ]
+    start -> targets [label="Go"]
+    targets -> mark_a [label="Targets live"]
+    mark_a -> mark_b [label="A pinned"]
+    mark_b -> exit [label="B pinned"]
+}

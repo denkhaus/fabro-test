@@ -1,0 +1,7 @@
+digraph Probe61Scratch {
+    graph [goal="One command stage: the verdict-mark target probe-61 marks (work#2172)", default_max_retries=0, stall_timeout="5m"]
+    start [shape=Mdiamond]
+    exit  [shape=Msquare]
+    say [shape=parallelogram, script="nu -c \"print 'scratch-61-alive'\"", timeout="30s", max_retries=0]
+    start -> say -> exit
+}

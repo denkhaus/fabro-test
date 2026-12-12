@@ -1,0 +1,25 @@
+digraph Probe62MergerWorklistFold {
+    graph [goal="The merger worklist serves the run the writer settled: mark a terminal scratch run merge=enabled and read the queue (denkhaus/work#2167)", default_max_retries=0, stall_timeout="8m"]
+    start [shape=Mdiamond]
+    exit  [shape=Msquare]
+    targets [
+        label="Target: one terminal scratch run",
+        prompt="@prompts/targets.md",
+        output_schema="routing",
+        output_retries=2,
+        max_visits=3,
+        x.fabro_tools="fabro_workflow_version_create,fabro_run_create,fabro_run_get,fabro_run_wait",
+        x.tools="read_file"
+    ]
+    worklist [
+        label="Worklist: mark merge=enabled, read the queue",
+        shape=parallelogram,
+        script="nu .fabro/workflows/probe-62-merger-worklist-fold/scripts/worklist.nu",
+        stdin_source="target_id",
+        timeout="120s",
+        max_retries=0
+    ]
+    start -> targets [label="Go"]
+    targets -> worklist [label="Target terminal"]
+    worklist -> exit [label="Worklist serves"]
+}
