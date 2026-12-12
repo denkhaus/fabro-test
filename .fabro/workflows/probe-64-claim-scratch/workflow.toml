@@ -17,6 +17,13 @@ repository = "fabro-test"
 [run.execution]
 approval = "auto"
 
+# The run-tools family the claim stage drives (the probe-04 pattern —
+# and the probe-61 lesson: WITHOUT this run-level switch the
+# x.fabro_tools attribute names tools the engine never registers, the
+# stage cannot claim, and a shaped-but-untrue model answer passes).
+[run.agent]
+fabro_tools = true
+
 # The bench toolchain environment, repo-declared (ADR-0042, the fabro
 # line's develop pattern): the engine cooks this image at run init from
 # the checkout — .fabro/Dockerfile carries nushell 0.117.0 for the

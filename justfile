@@ -30,6 +30,10 @@ lint-nu:
 #   just probe mini                     # seed loop WITHOUT publish bridge
 #   just probe probe-01-schema failed   # override expect
 # Exit 1 on red. Known-red: probe-03-tools (fabro-1a41), probe-06-guards (fabro-51ad).
+# CAVEAT: targeted drives are SERIALIZED — one drive at a time. Every
+# drive sweeps the board at start (workbench.nu clean-runs), and that
+# sweep deletes in-flight runs: a parallel drive's live runs would be
+# swept out from under it (the 2026-12-12 sweep-at-start wiring).
 probe name expect="":
     nu scripts/workbench.nu probe {{name}} {{ if expect != "" { "--expect " + expect } else { "" } }}
 
