@@ -264,10 +264,12 @@ const PROBES = [
     [probe-61-verdict-transition succeeded]
     # probe-62 (denkhaus/work#2167): the merger's worklist serves the
     # run the writer settled — this workflow declares the merge field,
-    # marks a TERMINAL scratch run merge=enabled, and the queue reads
-    # (the settled read; the requires-narrowed closing-pass read) serve
-    # it. The same-field --requires is pinned as the teaching refusal.
-    # The PR-decoration half is fabro-side unit-tested (run_summary_store).
+    # marks a TERMINAL scratch run merge=enabled, and the settled read
+    # serves it; the requires-narrowed closable worklist correctly
+    # EXCLUDES the PR-less target (the PR-presence invariant,
+    # work#1485). The same-field --requires is pinned as the teaching
+    # refusal. The PR-decoration half is fabro-side unit-tested
+    # (run_summary_store).
     [probe-62-merger-worklist-fold succeeded]
 ]
 

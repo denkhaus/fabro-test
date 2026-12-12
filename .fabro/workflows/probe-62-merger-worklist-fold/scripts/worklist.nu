@@ -11,9 +11,12 @@
 #      --workflow probe-62-scratch` lists the target (the settled
 #      read — exactly the runs settled on the named verdict);
 #   4. the requires-narrowed worklist, `run queue --field closable
-#      --requires merge=enabled --workflow probe-62-scratch`, lists it
-#      too (the closing pass's shape: closable open AND merge settled
-#      enabled);
+#      --requires merge=enabled --workflow probe-62-scratch`, correctly
+#      EXCLUDES this PR-less target — the PR-presence invariant
+#      (denkhaus/work#1485, the fold as the PR source of truth,
+#      work#2167's fix): the merger is never handed an unmergeable
+#      packet. A PR-carrying run listing here is the live merger lap's
+#      proof (the rows-58/59 convention).
 #   5. grammar: `--requires` naming the queue's OWN field is the
 #      teaching refusal (same field — a run settled on it has already
 #      left the anti-join).
@@ -86,17 +89,26 @@ def main []: nothing -> nothing {
     }
     print $"worklist: the settled read serves ($target) at verdict enabled"
 
-    # 4. the requires-narrowed worklist (the closing pass's shape)
+    # 4. the requires-narrowed worklist (the closing pass's shape):
+    #    closable open AND merge settled enabled. The PR-PRESENCE
+    #    INVARIANT (denkhaus/work#1485, the fold as the PR source of
+    #    truth — work#2167's fix) excludes runs WITHOUT a pull request
+    #    from this worklist: the merger's resolve pass is never handed
+    #    an unmergeable packet. This scratch target deliberately
+    #    carries no PR, so the CORRECT answer is the EMPTY page — the
+    #    invariant working. A PR-carrying run listing here is the live
+    #    merger lap's proof (the rows-58/59 convention); the fold-vs-
+    #    summary copy half is fabro-side unit-tested in run_summary_store.
     let q2 = (door ['run' 'queue' '--field' 'closable' '--requires' 'merge=enabled' '--workflow' 'probe-62-scratch' '--json' '--server' $sock])
     if $q2.exit_code != 0 {
         fail $"the requires-narrowed worklist read failed: ($q2.stderr | str trim | str substring 0..240)"
     }
     let q2_rec = (try { $q2.stdout | from json } catch { null })
     let hits2 = ($q2_rec | get -o data | default [] | where {|e| (($e | get -o run | get -o id | default '') == $target) })
-    if ($hits2 | is-empty) {
-        fail $"the requires-narrowed worklist does NOT serve the marked run ($target): ($q2.stdout | str trim | str substring 0..300)"
+    if ($hits2 | is-not-empty) {
+        fail $"the PR-LESS target was SERVED by the closable worklist — the PR-presence invariant is gone (the merger would be handed an unmergeable packet): ($q2.stdout | str trim | str substring 0..300)"
     }
-    print $"worklist: the requires-narrowed read serves ($target)"
+    print 'worklist: the requires-narrowed read correctly EXCLUDES the PR-less run (the PR-presence invariant)'
 
     # 5. grammar: --requires on the queue's OWN field is the teaching
     # refusal
