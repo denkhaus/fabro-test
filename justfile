@@ -37,6 +37,13 @@ lint-nu:
 probe name expect="":
     nu scripts/workbench.nu probe {{name}} {{ if expect != "" { "--expect " + expect } else { "" } }}
 
+# Targeted multi-probe drive (no board clean between probes; sweeps at
+# start, exactly once — the WORKBENCH_ONLY wiring, one executor).
+#   just probes probe-61-verdict-transition,probe-62-merger-worklist-fold
+# Same serialization caveat as `probe`: one drive at a time.
+probes names:
+    WORKBENCH_ONLY={{names}} nu scripts/workbench.nu
+
 # List available probe workflows.
 probes:
     @nu -c 'ls .fabro/workflows | get name | to text'
