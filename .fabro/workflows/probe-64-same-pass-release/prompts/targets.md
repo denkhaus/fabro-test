@@ -8,6 +8,9 @@ Use the Fabro run tools in exactly this order:
    `workflow_version_id` = the id from step 1,
    `environment` = `toolchain`,
    `start` = true,
+   `title` = `must-succeed: probe-64 claim scratch` (the bench title
+   convention: the board tile carries the expectation prefix — this
+   run is expected to grant the p1 target and succeed),
    `target` = { "git": { "repo": "denkhaus/fabro-test", "branch": "main" } }
    (explicit target: the no-target inheritance path needs fabro-ac40 —
    the child would inherit the parent's run branch, which origin lacks

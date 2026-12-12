@@ -309,17 +309,46 @@ def retire-park [run_id: string]: nothing -> nothing {
 }
 
 # Kanban hygiene (user directive): the board shows ONLY this bench's runs.
+# EVERY drive sweeps at start — the full round, the WORKBENCH_ONLY branch
+# and the single `main probe` alike: a targeted drive that skips the sweep
+# accumulates ghost runs and submitted scratch targets (the probe-61/64
+# wave piled both up before the sweep-at-start wiring, 2026-12-12).
+#
+# CONCURRENCY CAVEAT: targeted drives MUST stay serialized — one drive at
+# a time. The sweep deletes IN-FLIGHT runs, so a second drive starting
+# mid-drive would sweep the first drive's live runs out from under it.
+# This session's practice already ran one drive at a time; the contract
+# is now written here. (The operator may lift this when the sweep learns
+# to spare labeled in-flight runs.)
+#
+# Fail-honest: a failed list or delete surfaces as an ALARM and fails the
+# drive — a silently dirty board poisons every row's board-dependent
+# assertions downstream.
 def clean-runs []: nothing -> nothing {
     mut rounds = 0
+    mut swept = 0
     loop {
-        if $rounds > 10 { break }
+        if $rounds > 10 {
+            print -e "╔══ ALARM: the board sweep hit the 10-batch cap with runs left ══╗"
+            print -e "║ the board stays dirty — clear the delete-door backlog before  ║"
+            print -e "║ driving; the drive refuses to start into a dirty board."
+            exit 1
+        }
         $rounds = ($rounds + 1)
         let ids = (http get --headers (auth-header) $"((server))/api/v1/runs?limit=250" | get -o data | default [] | get id)
         if ($ids | is-empty) { break }
         let body = ({ run_ids: $ids, force: true } | to json -r)
-        let _ = (http post --headers (auth-header) -t 'application/json' $"((server))/api/v1/runs/delete" $body)
+        let deleted = (http post --headers (auth-header) -t 'application/json' $"((server))/api/v1/runs/delete" $body)
+        let failed = ($deleted | get -o results | default [] | where {|r| ($r | get -o ok | default false) == false } | length)
+        if $failed > 0 {
+            print -e $"╔══ ALARM: the board sweep failed to delete ($failed) run\(s\) ══╗"
+            print -e $"║ the board stays dirty; the drive refuses to start into it.    ║"
+            print -e $"║ delete door answer: ($deleted | to json -r | str substring 0..200)"
+            exit 1
+        }
+        $swept = ($swept + ($ids | length))
     }
-    print $"== workbench: board cleaned after ($rounds - 1) batches"
+    print $"== workbench: sweep at start — ($swept) run\(s\) swept in ($rounds - 1) batch\(es\); the board is clean for this drive's own runs"
 }
 
 # Answer every pending HITL question by kind until the run is terminal.
@@ -584,6 +613,14 @@ def pool-guard-skip-check []: nothing -> record {
         if ($kind == 'blocked') and ($fired_id != null) {
             retire-park ($fired_id | into string)
         }
+        # The bench title convention (ADR-0051 vocabulary): the fired
+        # control run's board tile carries the expectation prefix. The
+        # automation carries no title field, so the patch rides at poll
+        # time (the probe-04 child-patch precedent — legal pre or post
+        # terminal, the mini's patch fired pre-start).
+        let _ = (try {
+            http patch --headers (auth-header) -t 'application/json' $"((server))/api/v1/runs/($fired_id | into string)" {title: 'must-succeed: probe-60 control — the freed-lock fire'}
+        } catch {|err| null })
         $fired_green = ($kind == 'succeeded')
         $fired_state = $"fired run ($kind)"
     }
@@ -878,7 +915,7 @@ def relane-check []: nothing -> record {
     let red = {|why: string| {facet: 'P4 work relane: the fixed placement, the lock wins, the idempotent re-answer', ok: false, detail: $why} }
     # The misrouted specimen: filed INTO the proof lane, so the door
     # has a lane label to remove.
-    let created = ($"Relane specimen ($tag): filed into the proof lane so the re-lane door has a misroute to fix." | ^$fabro work --server (server) create --project $project --title $"relane probe ($tag)" --body-file - --lane proof --label cli-test --label $"bench=($tag)" --priority 2 --type task --json | complete)
+    let created = ($"Relane specimen ($tag): filed into the proof lane so the re-lane door has a misroute to fix." | ^$fabro work --server (server) create --project $project --title $"probe-63 relane specimen ($tag)" --body-file - --lane proof --label cli-test --label $"bench=($tag)" --priority 2 --type task --json | complete)
     if $created.exit_code != 0 {
         return (do $red $"the specimen create failed: ($created.stderr | str trim | str substring 0..160)")
     }
@@ -1212,6 +1249,17 @@ def probe-run [name: string, expect: string, bench_id: string]: nothing -> recor
 
     let ok = if $expect == 'succeeded' { $status == 'succeeded' } else if $expect == 'human_needed' { $status == 'human_needed' } else { $status == 'failed' }
     let detail = if $ok { $"($status) in ($secs)s" } else { $"expected ($expect), got ($status)" }
+
+    # The teardown hooks (probe-61/62/64): the probe's own scratch
+    # targets (the writer run's children) leave the board at once; the
+    # g4 fixture item closes so the next drive's p1 grant stays
+    # deterministic. Residue that must stay for evidence is documented
+    # on the FACETS row instead (the probe-61 hygiene note precedent).
+    if $name in ['probe-61-verdict-transition' 'probe-62-merger-worklist-fold' 'probe-64-same-pass-release'] {
+        let td = (sweep-probe-children $run_id)
+        let extra = (if $name == 'probe-64-same-pass-release' { g4-close-fixtures $bench_id } else { '' })
+        return {facet: $name, ok: $ok, detail: $"($detail) | teardown: ($td) ($extra)"}
+    }
 
     if $ok and $name == 'probe-04-runtools' {
         let children = (http get --headers (auth-header) $"((server))/api/v1/runs?limit=50" | get data | where {|r| (($r | get -o parent_id | default '') == $run_id)})
@@ -1843,7 +1891,7 @@ def proof-ensure []: nothing -> nothing {
 # grants a stale specimen.
 def g4-target-ensure [bench_id: string]: nothing -> nothing {
     project-ensure
-    let created = (do { ^$FABRO work --server (server) create --project 'fabro-proof' --title $"[proof] bench g4 release item ($bench_id)" --body "G4 release-poll target: claimed by the probe-64 claim scratch, refused by the writer, released by the reconciler (work#2167/#2168)." --lane proof --priority 1 --type task --json } | complete)
+    let created = (do { ^$FABRO work --server (server) create --project 'fabro-proof' --title $"[proof] probe-64 g4 release target ($bench_id)" --body "G4 release-poll target: claimed by the probe-64 claim scratch, refused by the writer, released by the reconciler (work#2167/#2168)." --lane proof --priority 1 --type task --json } | complete)
     if $created.exit_code != 0 {
         fail $"g4-target-ensure: filing the p1 target failed: ($created.stderr | str trim | str substring 0..200)"
     }
@@ -1951,6 +1999,49 @@ def seed-ensure []: nothing -> nothing {
     print '== workbench: canonical seed ensured — fabro-test-9001 re-pinned, landed via the PR above'
 }
 
+# Teardown hooks (the operator refinement, 2026-12-12): a probe removes
+# its OWN scratch artifacts at its end, so the board stays an overview
+# without a mid-drive sweep (a sweep between arms would destroy the
+# intra-drive dependencies — probe-61/62 read their targets in later
+# stages, probe-04 waits on its child). The runs delete door is
+# USER-only, so the teardown rides the workbench host side: the probe
+# run's CHILDREN are exactly its scratch targets (probe-04's children
+# query precedent).
+def sweep-probe-children [run_id: string]: nothing -> string {
+    let kids = (http get --headers (auth-header) $"((server))/api/v1/runs?limit=50" | get -o data | default [] | where {|r| (($r | get -o parent_id | default '') == $run_id) } | get id)
+    if ($kids | is-empty) { return 'no scratch children' }
+    let deleted = (http post --headers (auth-header) -t 'application/json' $"((server))/api/v1/runs/delete" ({run_ids: $kids, force: true} | to json -r))
+    let failed = ($deleted | get -o results | default [] | where {|r| ($r | get -o ok | default false) == false } | length)
+    if $failed > 0 {
+        print -e $"workbench: TEARDOWN failed for ($failed) scratch child\(ren\) of ($run_id) — the board accumulates them (the clean-runs sweep catches them next drive)"
+        return $"teardown-failed ($failed)"
+    }
+    print $"workbench: teardown — ($kids | length) scratch child\(ren\) of ($run_id) swept"
+    $"swept ($kids | length)"
+}
+
+# probe-64's p1 fixture item closes after the drive: the claim released
+# around it, and an OPEN p1 would make the NEXT drive's
+# highest-priority grant non-deterministic (two free p1 items). The
+# close is the host user door (the worker close authority stays the
+# adjudicator's — probe-25's teaching).
+def g4-close-fixtures [bench_id: string]: nothing -> string {
+    let fabro = ($env.FABRO_BIN? | default ('~/.fabro/bin/fabro' | path expand))
+    let listed = (do { ^$fabro work --server (server) list --project 'fabro-proof' --lane proof --json --limit 100 } | complete)
+    if $listed.exit_code != 0 { return 'fixture close failed: the proof list refused' }
+    let keys = ($listed.stdout | from json | get -o data | default []
+        | where {|i| (($i | get -o title | default '') | str contains $"probe-64 g4 release target ($bench_id)") }
+        | get itemKey)
+    if ($keys | is-empty) { return 'no open fixture' }
+    mut closed = 0
+    for k in $keys {
+        let c = (do { ^$fabro work --server (server) close --project 'fabro-proof' $k --reason 'bench hygiene: the g4 fixture closes after the release poll' } | complete)
+        if $c.exit_code == 0 { $closed = ($closed + 1) }
+    }
+    print $"workbench: teardown — ($closed) g4 fixture item\(s\) closed"
+    $"closed ($closed)"
+}
+
 # Single probe run — no board clean, no mini integration.
 #   nu scripts/workbench.nu probe probe-06-guards
 #   nu scripts/workbench.nu probe probe-01-schema --expect succeeded
@@ -1961,6 +2052,14 @@ def seed-ensure []: nothing -> nothing {
 def "main probe" [name: string, --expect: string]: nothing -> nothing {
     assert-local-server
     refresh-git-credential
+    # The sweep-at-start: ONCE per drive invocation, before the single
+    # target — never between probes or arms (probes legitimately chain
+    # state across their own runs: probe-61/62 read their scratch
+    # targets in later arms, probe-04 waits on its child, the mini legs
+    # chain). Targeted drives MUST stay serialized — the sweep deletes
+    # in-flight runs of a parallel drive (the caveat lives on
+    # clean-runs and in the justfile).
+    clean-runs
     let known = ($PROBES | where name == $name)
     let exp = if $expect != null { $expect } else if ($known | is-empty) { 'succeeded' } else { $known | first | get expect }
     let bench_id = ('single-' + (date now | format date '%m%d-%H%M%S'))
