@@ -23,7 +23,7 @@ def door [argv: list<string>]: nothing -> any {
     let err = ($res.stderr | str trim)
     let skew = ($err | str contains 'unrecognized subcommand') or ($err | str contains 'unexpected argument')
     if $skew and $res.exit_code != 0 {
-        fail $"the pinned CLI predates the mark verb — pin the toolchain (the probe-35/37 skew class): ($err | str substring 0..240)"
+        fail $"the pinned CLI predates the mark verb — pin the toolchain \(the probe-35/37 skew class\): ($err | str substring 0..240)"
     }
     $res
 }
@@ -53,7 +53,7 @@ def main []: nothing -> nothing {
     # allowed everything, the table keeps exactly this arm open).
     let c2 = (door ['run' 'mark' $target 'closable=refused' '--json' '--server' $sock])
     if $c2.exit_code != 0 {
-        fail $"leg c2: the write over a PARKED field refused — parked joined the settled set (the park evidence/resolution flow is broken): ($c2.stderr | str trim | str substring 0..240)"
+        fail $"leg c2: the write over a PARKED field refused — parked joined the settled set \(the park evidence/resolution flow is broken\): ($c2.stderr | str trim | str substring 0..240)"
     }
     let c2_rec = (try { $c2.stdout | from json } catch { null })
     if ($c2_rec | get -o verdict) != 'refused' {

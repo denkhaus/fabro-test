@@ -26,7 +26,7 @@ def door [argv: list<string>]: nothing -> any {
     let err = ($res.stderr | str trim)
     let skew = ($err | str contains 'unrecognized subcommand') or ($err | str contains 'unexpected argument')
     if $skew and $res.exit_code != 0 {
-        fail $"the pinned CLI predates the claims/mark verbs — pin the toolchain (the probe-35/37 skew class): ($err | str substring 0..240)"
+        fail $"the pinned CLI predates the claims/mark verbs — pin the toolchain \(the probe-35/37 skew class\): ($err | str substring 0..240)"
     }
     $res
 }
@@ -60,7 +60,7 @@ def main []: nothing -> nothing {
         if $held != null { break }
     }
     if $held == null {
-        fail $"the target ($target) holds no claim on the ledger — the p1 target was not granted, or the claim released early (the hold-until-adjudication posture is gone)"
+        fail $"the target ($target) holds no claim on the ledger — the p1 target was not granted, or the claim released early \(the hold-until-adjudication posture is gone\)"
     }
     print $"ledger: ($target) holds ($held | get -o item_key | default '?') (state ($held | get -o state | default '?'))"
 
@@ -85,7 +85,7 @@ def main []: nothing -> nothing {
         }
     }
     if $gone_at == null {
-        fail $"the claim of ($target) is STILL HELD 150s after the refused verdict — the same-pass release is broken (the pre-#962 lag is back, or the reconciler stopped ticking)"
+        fail $"the claim of ($target) is STILL HELD 150s after the refused verdict — the same-pass release is broken \(the pre-#962 lag is back, or the reconciler stopped ticking\)"
     }
     let latency = ((($gone_at | into int) - ($t_mark | into int)) / 1_000_000_000 | math round --precision 1)
     print $"release: the claim of ($target) left the ledger ($latency)s after the refused verdict — one reconciler pass is 30s"
