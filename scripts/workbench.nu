@@ -346,12 +346,19 @@ def hitl-answer [run_id: string]: nothing -> bool {
 # The skip reason the scheduler recorded on a scratch automation's
 # schedule trigger, polled until the deadline (the declared fire
 # condition check of platform-checks and the pool-guard check of
-# probe-60 — same harness, one home).
+# probe-60 — same harness, one home). A vanished automation (a
+# concurrent drive deleted it under us — the shared-stack interference
+# class) reads 'automation gone' instead of crashing: the caller's
+# cleanup must always be reached.
 def idle-skip-reason [deadline: datetime, automation: string]: nothing -> string {
     mut skip_reason = 'no slot within 150s'
     while (date now) < $deadline {
         sleep 10sec
-        let after = (http get --headers (auth-header) $"((server))/api/v1/automations/($automation)")
+        let after = (pool-get-automation $automation)
+        if $after == null {
+            $skip_reason = 'automation gone'
+            break
+        }
         let skip = ($after | get triggers | where type == 'schedule' | first | get -o skip | default null)
         if $skip != null {
             $skip_reason = ($skip | get -o reason | default 'unknown')
@@ -359,6 +366,21 @@ def idle-skip-reason [deadline: datetime, automation: string]: nothing -> string
         }
     }
     $skip_reason
+}
+
+# The automation read that never raises: null when the record is gone
+# (the deleted-under-us case), the record otherwise. Every poll in the
+# pool-guard check rides this so interference lands as an honest red
+# row, never as a mid-flight crash that strands the placed locks.
+def pool-get-automation [automation: string]: nothing -> any {
+    try { http get --headers (auth-header) $"((server))/api/v1/automations/($automation)" } catch { null }
+}
+
+# The automation's durable-run count that never raises: 0 when the
+# record (or the page) is gone.
+def pool-run-count [automation: string]: nothing -> int {
+    let page = (try { http get --headers (auth-header) $"((server))/api/v1/automations/($automation)/runs" } catch { null })
+    if $page == null { 0 } else { $page | get -o data | default [] | length }
 }
 
 # The scratch automation's delete with the loud refusal (the check's
@@ -468,7 +490,7 @@ def pool-guard-skip-check []: nothing -> record {
           on_overlap: 'skip',
           triggers: [{type: 'schedule', id: 'schedule', enabled: true, expression: '* * * * *'}]} | to json -r))
     let skip_reason = (idle-skip-reason ((date now) + 150sec) $automation)
-    let arm1_runs = (http get --headers (auth-header) $"((server))/api/v1/automations/($automation)/runs" | get -o data | default [] | length)
+    let arm1_runs = (pool-run-count $automation)
     let arm1_ok = ($skip_reason == 'worklist_empty') and ($arm1_runs == 0)
     print $"== probe-60: arm 1 — skip reason ($skip_reason), runs created ($arm1_runs)"
 
@@ -482,9 +504,11 @@ def pool-guard-skip-check []: nothing -> record {
         let topped = (do { ^$fabro work --server (server) create --project $project --title '[proof] bench claim-release item' --body 'Proof item: a free claim target of the proof lane, maintained by the bench (workbench.nu proof-ensure).' --lane proof --priority 2 --type task --json } | complete)
         if $topped.exit_code != 0 {
             let why = ($topped.stderr | str trim | str substring 0..140)
-            let last = (http get --headers (auth-header) $"((server))/api/v1/automations/($automation)")
-            let delete_headers = ((auth-header) | merge {"If-Match": $"\"($last.revision)\""})
-            let _ = (pool-delete $automation $delete_headers)
+            let last = (pool-get-automation $automation)
+            if $last != null {
+                let delete_headers = ((auth-header) | merge {"If-Match": $"\"($last.revision)\""})
+                let _ = (pool-delete $automation $delete_headers)
+            }
             return {facet: 'probe-60-pool-guard-skip', ok: false, detail: $"arm 2 top-up failed: ($why)"}
         }
         $freed_by = 'top-up'
@@ -500,7 +524,7 @@ def pool-guard-skip-check []: nothing -> record {
     let fire_deadline = ((date now) + 150sec)
     while (date now) < $fire_deadline {
         sleep 10sec
-        $arm2_runs = (http get --headers (auth-header) $"((server))/api/v1/automations/($automation)/runs" | get -o data | default [] | length)
+        $arm2_runs = (pool-run-count $automation)
         if $arm2_runs > $arm2_baseline { break }
     }
     let arm2_ok = ($arm2_runs > $arm2_baseline)
@@ -516,11 +540,13 @@ def pool-guard-skip-check []: nothing -> record {
         let green_deadline = ((date now) + 300sec)
         while (date now) < $green_deadline {
             sleep 10sec
-            let runs = (http get --headers (auth-header) $"((server))/api/v1/automations/($automation)/runs" | get -o data | default [])
-            let head = ($runs | first | default {} | get -o id | default '')
+            let runs = (try { http get --headers (auth-header) $"((server))/api/v1/automations/($automation)/runs" } catch { null })
+            if $runs == null { break }
+            let head = ($runs | get -o data | default [] | first | default {} | get -o id | default '')
             if ($head | is-empty) { continue }
             $fired_id = $head
-            let run = (http get --headers (auth-header) $"((server))/api/v1/runs/($head)")
+            let run = (try { http get --headers (auth-header) $"((server))/api/v1/runs/($head)" } catch { null })
+            if $run == null { continue }
             $kind = ($run | get -o lifecycle | get -o status | get -o kind | default '')
             if $kind in ['succeeded' 'failed' 'blocked' 'human_needed' 'dead'] { break }
         }
@@ -538,9 +564,11 @@ def pool-guard-skip-check []: nothing -> record {
     # minute on the bench stack (the pin id is unique per drive, so a
     # leak never pollutes the NEXT drive's counts — but it is still a
     # leak the operator must see).
-    let last = (http get --headers (auth-header) $"((server))/api/v1/automations/($automation)")
-    let delete_headers = ((auth-header) | merge {"If-Match": $"\"($last.revision)\""})
-    let _ = (pool-delete $automation $delete_headers)
+    let last = (pool-get-automation $automation)
+    if $last != null {
+        let delete_headers = ((auth-header) | merge {"If-Match": $"\"($last.revision)\""})
+        let _ = (pool-delete $automation $delete_headers)
+    }
     for k in $placed {
         let _ = (do { ^$fabro work --server (server) unlock --project $project $k } | complete)
     }
