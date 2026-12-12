@@ -69,18 +69,22 @@ def main []: nothing -> nothing {
     }
     print 'leg b: the same-value re-mark is refused 409 verdict_settled'
 
-    # (d1) `verified` on `closable`: the 400 grammar teaching (the
-    # handler checks the verdict grammar BEFORE the transition read, so
-    # this fires on the settled target too).
+    # (d1) `verified` on `closable`: the grammar refusal. Two surfaces
+    # carry it — the toolchain CLI's own validated-mark teaching
+    # ("verified is not a verdict — the verdicts are enabled, refused,
+    # and parked"; the sandbox pin's binary) and the door's 400
+    # teaching ("... a merge-field verdict ... closable takes enabled,
+    # refused, or parked"). Either refusal pins the grammar; accept
+    # both, require the refusal itself.
     let d1 = (door ['run' 'mark' $target 'closable=verified' '--json' '--server' $sock])
     if $d1.exit_code == 0 {
         fail 'leg d1: `verified` accepted on `closable` — the merge-verdict grammar is gone'
     }
     let d1_err = (($d1.stderr | str trim) + ' ' + ($d1.stdout | str trim))
-    if not (($d1_err | str contains 'merge-field verdict') or ($d1_err | str contains 'takes enabled, refused, or parked')) {
+    if not (($d1_err | str contains 'is not a verdict') or ($d1_err | str contains 'merge-field verdict') or ($d1_err | str contains 'takes enabled, refused, or parked')) {
         fail $"leg d1: the refusal is not the verified teaching: ($d1_err | str substring 0..240)"
     }
-    print 'leg d1: verified-on-closable is the 400 grammar teaching'
+    print 'leg d1: verified-on-closable is the grammar teaching'
 
     # (d2) `merge` is not this writer's declared field (the declaration
     # names closable only); the grant check fires before the transition
