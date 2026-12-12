@@ -1,0 +1,18 @@
+digraph Probe60PoolGuardSkip {
+    graph [goal="The fire-time grant guard carrier (denkhaus/work#2169): the scheduler reads the declared claim_pool through the grant guards — the slot skips while every proof item is guarded and fires when one item is free", default_max_retries=0, stall_timeout="5m"]
+    start [shape=Mdiamond]
+    exit  [shape=Msquare]
+    # Reached when a scheduled slot FIRED: in arm 1 (the pin, every free
+    # proof item operator-locked) a run here is the red of the facet;
+    # in arm 2 (the control, one lock lifted) this run is the expected
+    # green evidence that the fire happened.
+    marker [
+        label="Marker: the slot fired",
+        shape=parallelogram,
+        script="echo 'probe-60 fired: a free pool item lifted the guard'",
+        timeout="30s",
+        max_retries=0
+    ]
+    start -> marker
+    marker -> exit [label="Done"]
+}

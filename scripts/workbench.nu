@@ -243,6 +243,15 @@ const PROBES = [
     # run. The post-check reads the real pebble ToolCallCompleted
     # events (one granted, one refused) and the observation record.
     [probe-55-run-self-diff succeeded]
+    # probe-60 (denkhaus/work#2169): the fire-time grant guards — the
+    # claim_pool worklist read rides the grant walk's guard sequence,
+    # so a fully-guarded proof pool skips the scheduled fire
+    # (worklist_empty, zero runs) and one freed item fires it. The
+    # orchestration (scratch automation bench-pool-probe, the lock arm,
+    # the unlock arm) rides pool-guard-skip-check inside probe-run; the
+    # workflow is both the registration carrier and the automation's
+    # fired workflow.
+    [probe-60-pool-guard-skip succeeded]
 ]
 
 # Cross-repo probes (facets 53/54): the name -> run target the create
@@ -334,14 +343,15 @@ def hitl-answer [run_id: string]: nothing -> bool {
     false
 }
 
-# The skip reason the scheduler recorded on the scratch automation's
+# The skip reason the scheduler recorded on a scratch automation's
 # schedule trigger, polled until the deadline (the declared fire
-# condition check of platform-checks).
-def idle-skip-reason [deadline: datetime]: nothing -> string {
+# condition check of platform-checks and the pool-guard check of
+# probe-60 — same harness, one home).
+def idle-skip-reason [deadline: datetime, automation: string]: nothing -> string {
     mut skip_reason = 'no slot within 150s'
     while (date now) < $deadline {
         sleep 10sec
-        let after = (http get --headers (auth-header) $"((server))/api/v1/automations/bench-idle-probe")
+        let after = (http get --headers (auth-header) $"((server))/api/v1/automations/($automation)")
         let skip = ($after | get triggers | where type == 'schedule' | first | get -o skip | default null)
         if $skip != null {
             $skip_reason = ($skip | get -o reason | default 'unknown')
@@ -349,6 +359,165 @@ def idle-skip-reason [deadline: datetime]: nothing -> string {
         }
     }
     $skip_reason
+}
+
+# The fire-time grant guards (denkhaus/work#2169, facet 60): the
+# claim_pool worklist read ([[schedule.when_empty]] kind = "claim_pool")
+# and the grant walk (work_next) must answer the same question with the
+# same guards. The scratch automation bench-pool-probe points at
+# probe-60-pool-guard-skip, whose definition declares the proof lane's
+# pool on the bench's work project fabro-proof.
+#   ARM 1 (the pin): every free proof item carries the operator lock
+#   (work#1420 — a USER operation, so the host CLI places it; the run
+#   tools never carry it). The pool HOLDS work by count, but the grant
+#   walk would refuse every item, so the scheduler must record the skip
+#   (reason worklist_empty) and create no run. On the pre-#2169 server
+#   the read knew only the claimed set: the guarded pool fired and the
+#   lap parked with zero work done (79 such parks on 2026-12-10/11).
+#   ARM 2 (the control): ONE guard lifted — a placed lock removed, or
+#   (when nothing was lockable) one fresh free item topped up — and the
+#   slot FIRES (>= 1 run; the fired run is the probe workflow's marker
+#   stage and must land green).
+# Cleanup either way: the automation is deleted and every lock THIS
+# check placed is lifted again (the claim probes pool on free items).
+# A lock found already in place is left alone — the bench never lifts
+# a lock it did not place.
+def pool-guard-skip-check []: nothing -> record {
+    let fabro = ($env.FABRO_BIN? | default ('~/.fabro/bin/fabro' | path expand))
+    let project = 'fabro-proof'
+    let automation = 'bench-pool-probe'
+    # Idempotent: a previous bench (or this one after a failure) may have
+    # left the scratch automation behind. The LIST never 404s; a direct
+    # GET on a missing id would abort the check.
+    let existing = (http get --headers (auth-header) $"((server))/api/v1/automations" | get data | get id)
+    if ($automation in $existing) {
+        let stale = (http get --headers (auth-header) $"((server))/api/v1/automations/($automation)")
+        let stale_headers = ((auth-header) | merge {"If-Match": $"\"($stale.revision)\""})
+        let _ = (do -i { http delete --headers $stale_headers $"((server))/api/v1/automations/($automation)" })
+    }
+    # The pool must HOLD work before the locks: an empty pool would skip
+    # on the old read too and prove nothing. proof-ensure is the
+    # canonical top-up (tracker-agnostic, through the facade).
+    proof-ensure
+    let listed = (do { ^$fabro work --server (server) list --project $project --lane proof --json --limit 100 } | complete)
+    let items = (if $listed.exit_code == 0 {
+        $listed.stdout | from json | get -o data | default []
+    } else {
+        []
+    })
+    if ($items | is-empty) {
+        return {facet: 'probe-60-pool-guard-skip', ok: false, detail: 'arm 1 precondition failed: the proof pool holds no open items after proof-ensure'}
+    }
+    # ARM 1 — guard every free item. The lock is idempotent, so a stale
+    # bench lock from a crashed round re-locks cleanly. A refusal naming
+    # a live claim is fine — the claim hold IS one of the guards. Any
+    # other refusal is loud.
+    mut placed = []
+    mut held = 0
+    for item in $items {
+        let key = ($item | get -o itemKey | default '')
+        if ($key | is-empty) { continue }
+        let lock = (do { ^$fabro work --server (server) lock --project $project $key --json } | complete)
+        if $lock.exit_code == 0 {
+            $placed = ($placed | append $key)
+        } else if (($lock.stderr + $lock.stdout) | str contains 'holds a live claim') {
+            $held = ($held + 1)
+        } else {
+            # Unknown refusal: lift what this check placed, then red.
+            for k in $placed {
+                let _ = (do { ^$fabro work --server (server) unlock --project $project $k } | complete)
+            }
+            let why = (($lock.stderr + $lock.stdout) | str trim | str substring 0..140)
+            return {facet: 'probe-60-pool-guard-skip', ok: false, detail: $"arm 1 lock refused on ($key): ($why)"}
+        }
+    }
+    if (($placed | length) + $held) == 0 {
+        return {facet: 'probe-60-pool-guard-skip', ok: false, detail: 'arm 1 precondition failed: no lockable proof item and no claim hold — the pool shape is unknown'}
+    }
+    print $"== probe-60: arm 1 — ($placed | length) lock\(s\) placed, ($held) live-claim hold\(s\), pool fully guarded"
+    let _ = (http post --headers (auth-header) -t 'application/json'
+        $"((server))/api/v1/automations"
+        ({id: 'bench-pool-probe', name: 'bench-pool-probe', environment_id: 'toolchain',
+          work_project: 'fabro-proof',
+          target: {kind: 'git', repo: 'denkhaus/fabro-test', branch: 'main'}, workflow: 'probe-60-pool-guard-skip',
+          on_overlap: 'skip',
+          triggers: [{type: 'schedule', id: 'schedule', enabled: true, expression: '* * * * *'}]} | to json -r))
+    let skip_reason = (idle-skip-reason ((date now) + 150sec) $automation)
+    let arm1_runs = (http get --headers (auth-header) $"((server))/api/v1/automations/($automation)/runs" | get -o data | default [] | length)
+    let arm1_ok = ($skip_reason == 'worklist_empty') and ($arm1_runs == 0)
+    print $"== probe-60: arm 1 — skip reason ($skip_reason), runs created ($arm1_runs)"
+
+    # ARM 2 — the control: lift ONE guard. A placed lock is removed; a
+    # live-claim hold cannot be lifted by the bench (the release door
+    # belongs to the run end), so nothing lockable means a fresh free
+    # item tops the pool up instead — the fire must follow either way.
+    mut freed_by = 'lock'
+    let first_lock = ($placed | first | default '')
+    if ($first_lock | is-empty) {
+        let topped = (do { ^$fabro work --server (server) create --project $project --title '[proof] bench claim-release item' --body 'Proof item: a free claim target of the proof lane, maintained by the bench (workbench.nu proof-ensure).' --lane proof --priority 2 --type task --json } | complete)
+        if $topped.exit_code != 0 {
+            let why = ($topped.stderr | str trim | str substring 0..140)
+            let last = (http get --headers (auth-header) $"((server))/api/v1/automations/($automation)")
+            let delete_headers = ((auth-header) | merge {"If-Match": $"\"($last.revision)\""})
+            let _ = (do -i { http delete --headers $delete_headers $"((server))/api/v1/automations/($automation)" })
+            return {facet: 'probe-60-pool-guard-skip', ok: false, detail: $"arm 2 top-up failed: ($why)"}
+        }
+        $freed_by = 'top-up'
+    } else {
+        let _ = (do { ^$fabro work --server (server) unlock --project $project $first_lock } | complete)
+    }
+    print $"== probe-60: arm 2 — guard lifted by ($freed_by), polling the fire"
+    # The fire proof is the run count INCREASING past arm 1's baseline —
+    # on the pre-#2169 server arm 1 itself fires, so a bare `> 0` would
+    # be trivially true there and prove nothing.
+    let arm2_baseline = $arm1_runs
+    mut arm2_runs = $arm1_runs
+    let fire_deadline = ((date now) + 150sec)
+    while (date now) < $fire_deadline {
+        sleep 10sec
+        $arm2_runs = (http get --headers (auth-header) $"((server))/api/v1/automations/($automation)/runs" | get -o data | default [] | length)
+        if $arm2_runs > $arm2_baseline { break }
+    }
+    let arm2_ok = ($arm2_runs > $arm2_baseline)
+    mut fired_state = 'no run'
+    mut fired_green = false
+    if $arm2_ok {
+        # The fired run is the marker stage: it must land green. Bounded
+        # poll — the toolchain cook + checkout are warm on the bench; a
+        # park is retired on the way out (the board keeps only this
+        # bench's expected runs).
+        mut kind = ''
+        mut fired_id: any = null
+        let green_deadline = ((date now) + 300sec)
+        while (date now) < $green_deadline {
+            sleep 10sec
+            let runs = (http get --headers (auth-header) $"((server))/api/v1/automations/($automation)/runs" | get -o data | default [])
+            let head = ($runs | first | default {} | get -o id | default '')
+            if ($head | is-empty) { continue }
+            $fired_id = $head
+            let run = (http get --headers (auth-header) $"((server))/api/v1/runs/($head)")
+            $kind = ($run | get -o lifecycle | get -o status | get -o kind | default '')
+            if $kind in ['succeeded' 'failed' 'blocked' 'human_needed' 'dead'] { break }
+        }
+        if ($kind == 'blocked') and ($fired_id != null) {
+            retire-park ($fired_id | into string)
+        }
+        $fired_green = ($kind == 'succeeded')
+        $fired_state = $"fired run ($kind)"
+    }
+
+    # CLEANUP either way — the automation first (no more scheduled ticks
+    # while the locks lift), then every lock this check placed. The
+    # arm-2 unlock repeats harmlessly (unlock is idempotent).
+    let last = (http get --headers (auth-header) $"((server))/api/v1/automations/($automation)")
+    let delete_headers = ((auth-header) | merge {"If-Match": $"\"($last.revision)\""})
+    let _ = (do -i { http delete --headers $delete_headers $"((server))/api/v1/automations/($automation)" })
+    for k in $placed {
+        let _ = (do { ^$fabro work --server (server) unlock --project $project $k } | complete)
+    }
+    let ok = $arm1_ok and $arm2_ok and $fired_green
+    let detail = $"guarded pool: skip=($skip_reason) runs=($arm1_runs); freed by ($freed_by): runs=($arm2_runs), ($fired_state)"
+    {facet: 'probe-60-pool-guard-skip', ok: $ok, detail: $detail}
 }
 
 def platform-checks []: nothing -> list<record> {
@@ -464,7 +633,7 @@ def platform-checks []: nothing -> list<record> {
               target: {kind: 'git', repo: 'denkhaus/fabro-test', branch: 'main'}, workflow: 'probe-47-idle-skip',
               on_overlap: 'skip',
               triggers: [{type: 'schedule', id: 'schedule', enabled: true, expression: '* * * * *'}]} | to json -r))
-        let skip_reason = (idle-skip-reason ((date now) + 150sec))
+        let skip_reason = (idle-skip-reason ((date now) + 150sec) 'bench-idle-probe')
         let fired = (http get --headers (auth-header) $"((server))/api/v1/automations/bench-idle-probe/runs" | get -o data | default [] | length)
         let last = (http get --headers (auth-header) $"((server))/api/v1/automations/bench-idle-probe")
         let delete_headers = ((auth-header) | merge {"If-Match": $"\"($last.revision)\""})
@@ -728,6 +897,12 @@ def pebble-event [e: record]: nothing -> any {
 def probe-run [name: string, expect: string, bench_id: string]: nothing -> record {
     let t0 = (date now)
     ensure-sync
+    # probe-60's facet is an automation orchestration, not a single run:
+    # the check returns its row before any run-create (the hitl-answer
+    # precedent — per-probe arms ride probe-run).
+    if $name == 'probe-60-pool-guard-skip' {
+        return (pool-guard-skip-check)
+    }
     if $name starts-with 'probe-23' or $name starts-with 'probe-24' or $name starts-with 'probe-39' {
         proof-ensure
     }
