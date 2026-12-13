@@ -44,7 +44,7 @@ def door [argv: list<string>]: nothing -> any {
     let err = ($res.stderr | str trim)
     let skew = ($err | str contains 'unrecognized subcommand') or ($err | str contains 'unexpected argument')
     if $skew and $res.exit_code != 0 {
-        fail $"the pinned CLI predates the adjudicator read doors — pin the fork.30 toolchain after its window (the probe-35/37 skew class): ($err | str substring 0..240)"
+        fail $"the pinned CLI predates the adjudicator read doors — pin the fork.30 toolchain after its window \(the probe-35/37 skew class\): ($err | str substring 0..240)"
     }
     $res
 }
@@ -144,7 +144,7 @@ def main []: nothing -> nothing {
     let radius = (door ['work' '--server' $sock 'radius' '--project' $SCOPED_PROJECT $key '--json'])
     if $radius.exit_code != 0 {
         print -e ($radius.stderr | str trim | str substring 0..400)
-        fail $"work radius through the channel failed for ($key) (rc != 0)"
+        fail ('work radius through the channel failed for ' + $key + ' (rc != 0)')
     }
     let radius_record = (record-of $radius.stdout 'radius' 'work radius')
     print $"radius: ($key) holds ($radius_record.radius | length) open item\(s\)"
@@ -153,7 +153,7 @@ def main []: nothing -> nothing {
     let comments = (door ['work' '--server' $sock 'comments' '--project' $SCOPED_PROJECT $key '--json'])
     if $comments.exit_code != 0 {
         print -e ($comments.stderr | str trim | str substring 0..400)
-        fail $"work comments through the channel failed for ($key) (rc != 0)"
+        fail ('work comments through the channel failed for ' + $key + ' (rc != 0)')
     }
     let comments_record = (record-of $comments.stdout 'comments' 'work comments')
     print $"comments: ($comments_record.comments | length) comment\(s\) on ($key)"

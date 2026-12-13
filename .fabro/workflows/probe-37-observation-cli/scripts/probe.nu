@@ -50,7 +50,7 @@ def main []: nothing -> nothing {
         ^$bin observation --server $sock record --category note --text 'probe-37 recorded from a script stage'
     } | complete)
     if ($res.stderr | str contains 'unrecognized subcommand') {
-        fail $"the sandbox CLI predates the observation verb — pin the fork.30 toolchain after its window (the probe-35 skew class): ($res.stderr | str trim | str substring 0..200)"
+        fail $"the sandbox CLI predates the observation verb — pin the fork.30 toolchain after its window \(the probe-35 skew class\): ($res.stderr | str trim | str substring 0..200)"
     }
     if $res.exit_code != 0 {
         print -e ($res.stderr | str trim | str substring 0..400)
