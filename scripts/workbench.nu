@@ -1433,12 +1433,12 @@ def probe-run [name: string, expect: string, bench_id: string]: nothing -> recor
         let closer = (http post --headers (auth-header) -t 'application/json' $items_url {
             title: $"probe-34 closer ($tag)",
             body: $"probe-34 closer body ($tag)",
-            labels: [$"bench=($tag)"]
+            labels: [$"bench=($tag)", "prio:p1", "type:task"]
         })
         let blocker = (http post --headers (auth-header) -t 'application/json' $items_url {
             title: $"probe-34 blocker ($tag)",
             body: $"probe-34 blocker body ($tag)",
-            labels: [$"bench=($tag)"]
+            labels: [$"bench=($tag)", "prio:p1", "type:task"]
         })
         let closer_key = ($closer | get -o itemKey | default '')
         let blocker_key = ($blocker | get -o itemKey | default '')
@@ -1556,12 +1556,12 @@ def probe-run [name: string, expect: string, bench_id: string]: nothing -> recor
         let closer = (http post --headers (auth-header) -t 'application/json' $items_url {
             title: $"probe-42 closer ($tag)",
             body: $"probe-42 closer body ($tag)",
-            labels: [$"bench=($tag)"]
+            labels: [$"bench=($tag)", "prio:p1", "type:task"]
         })
         let blocker = (http post --headers (auth-header) -t 'application/json' $items_url {
             title: $"probe-42 blocker ($tag)",
             body: $"probe-42 blocker body ($tag)",
-            labels: [$"bench=($tag)"]
+            labels: [$"bench=($tag)", "prio:p1", "type:task"]
         })
         let closer_key = ($closer | get -o itemKey | default '')
         let blocker_key = ($blocker | get -o itemKey | default '')
