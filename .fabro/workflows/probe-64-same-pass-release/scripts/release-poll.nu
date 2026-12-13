@@ -33,7 +33,10 @@ def door [argv: list<string>]: nothing -> any {
 
 # The target's live claim, or null: `work claims --json` answers the
 # BARE array (the shape drift probe-39's record-of lesson guards on the
-# record doors; this door is an array by contract). The --server seat
+# record doors; this door is an array by contract) whose elements are
+# the OpenAPI WIRE form — camelCase keys (claimId, runId, itemKey,
+# lane, projectId, grantedAt, updatedAt, state), not the snake_case
+# ledger columns. The --server seat
 # is the WORK FACADE level (the claims verb carries no verb-level
 # --server on the sandbox pin).
 def claim-of [sock: string, target: string]: nothing -> any {
@@ -41,7 +44,7 @@ def claim-of [sock: string, target: string]: nothing -> any {
     if $c.exit_code != 0 { return null }
     let parsed = (try { $c.stdout | from json } catch { null })
     if ($parsed | describe) != 'list<any>' { return null }
-    $parsed | where {|claim| (($claim | get -o run_id | default '') == $target) } | first | default null
+    $parsed | where {|claim| (($claim | get -o runId | default '') == $target) } | first | default null
 }
 
 def main []: nothing -> nothing {
@@ -64,7 +67,7 @@ def main []: nothing -> nothing {
     if $held == null {
         fail $"the target ($target) holds no claim on the ledger — the p1 target was not granted, or the claim released early \(the hold-until-adjudication posture is gone\)"
     }
-    print $"ledger: ($target) holds ($held | get -o item_key | default '?') (state ($held | get -o state | default '?'))"
+    print $"ledger: ($target) holds ($held | get -o itemKey | default '?') (state ($held | get -o state | default '?'))"
 
     # 2. the writer marks the target refused (the declaration's field;
     # the transition table takes the first mark on a pending field).
