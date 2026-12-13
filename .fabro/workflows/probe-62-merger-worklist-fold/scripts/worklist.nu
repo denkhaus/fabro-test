@@ -10,13 +10,16 @@
 #   3. THE WORKLIST: `run queue --field merge --verdict enabled
 #      --workflow probe-62-scratch` lists the target (the settled
 #      read — exactly the runs settled on the named verdict);
-#   4. the requires-narrowed worklist, `run queue --field closable
-#      --requires merge=enabled --workflow probe-62-scratch`, correctly
-#      EXCLUDES this PR-less target — the PR-presence invariant
-#      (denkhaus/work#1485, the fold as the PR source of truth,
-#      work#2167's fix): the merger is never handed an unmergeable
-#      packet. A PR-carrying run listing here is the live merger lap's
-#      proof (the rows-58/59 convention).
+#   4. THE WORKLIST LISTS; THE DOOR REFUSES (work#2167's reversal of
+#      the work#1485 PR-presence exclusion): the requires-narrowed
+#      worklist, `run queue --field closable --requires merge=enabled
+#      --workflow probe-62-scratch`, SERVES this PR-less target at
+#      merge_verdict enabled — the queue lists merge-enabled runs
+#      regardless of any stored PR copy; THE MERGE DOOR IS THE SOLE
+#      AUTHORITY for PR-less packets, so `run merge` on the target
+#      refuses 409 merge_no_pull_request and the merger parks such a
+#      packet mechanically before the door. The queue lists; the door
+#      refuses; the packet parks.
 #   5. grammar: `--requires` naming the queue's OWN field is the
 #      teaching refusal (same field — a run settled on it has already
 #      left the anti-join).
@@ -89,26 +92,49 @@ def main []: nothing -> nothing {
     }
     print $"worklist: the settled read serves ($target) at verdict enabled"
 
-    # 4. the requires-narrowed worklist (the closing pass's shape):
-    #    closable open AND merge settled enabled. The PR-PRESENCE
-    #    INVARIANT (denkhaus/work#1485, the fold as the PR source of
-    #    truth — work#2167's fix) excludes runs WITHOUT a pull request
-    #    from this worklist: the merger's resolve pass is never handed
-    #    an unmergeable packet. This scratch target deliberately
-    #    carries no PR, so the CORRECT answer is the EMPTY page — the
-    #    invariant working. A PR-carrying run listing here is the live
-    #    merger lap's proof (the rows-58/59 convention); the fold-vs-
-    #    summary copy half is fabro-side unit-tested in run_summary_store.
+    # 4. THE WORKLIST LISTS; THE DOOR REFUSES (work#2167's reversal of
+    #    the work#1485 PR-presence exclusion — two live starvations hid
+    #    merge-enabled runs from their last worklist). The
+    #    requires-narrowed worklist (the closing pass's shape: closable
+    #    open AND merge settled enabled) lists merge-enabled runs
+    #    REGARDLESS of any stored PR copy; THE MERGE DOOR IS THE SOLE
+    #    AUTHORITY for PR-less packets: it reads the settled fold at
+    #    merge time and refuses 409 merge_no_pull_request, and the
+    #    merger parks such a packet mechanically before the door. This
+    #    scratch target deliberately carries no PR, so the contract
+    #    pins BOTH directions: (a) the queue SERVES it at merge_verdict
+    #    enabled, and (b) the door REFUSES it — nothing merges, the
+    #    packet parks. The PR-decoration half (the open-PR fold vs the
+    #    stale summary copy) is fabro-side unit-tested in
+    #    run_summary_store.
     let q2 = (door ['run' 'queue' '--field' 'closable' '--requires' 'merge=enabled' '--workflow' 'probe-62-scratch' '--json' '--server' $sock])
     if $q2.exit_code != 0 {
         fail $"the requires-narrowed worklist read failed: ($q2.stderr | str trim | str substring 0..240)"
     }
     let q2_rec = (try { $q2.stdout | from json } catch { null })
     let hits2 = ($q2_rec | get -o data | default [] | where {|e| (($e | get -o run | get -o id | default '') == $target) })
-    if ($hits2 | is-not-empty) {
-        fail $"the PR-LESS target was SERVED by the closable worklist — the PR-presence invariant is gone \(the merger would be handed an unmergeable packet\): ($q2.stdout | str trim | str substring 0..300)"
+    if ($hits2 | is-empty) {
+        fail $"the PR-less merge-enabled target was NOT SERVED by the closable worklist — a queue-side PR exclusion is back \(work#2167's reversal lost; the run starves off its own worklist\): ($q2.stdout | str trim | str substring 0..300)"
     }
-    print 'worklist: the requires-narrowed read correctly EXCLUDES the PR-less run (the PR-presence invariant)'
+    let hit2 = ($hits2 | first)
+    if ($hit2 | get -o merge_verdict) != 'enabled' {
+        fail $"the served worklist entry lost its merge_verdict: ($hit2 | to json -r | str substring 0..240)"
+    }
+    print $"worklist: the requires-narrowed read SERVES the PR-less run \(merge_verdict enabled — the queue lists\)"
+
+    # 4b. THE DOOR: the merge door on the PR-less target must refuse
+    #     409 merge_no_pull_request — the packet parks, nothing merges.
+    #     This workflow declares the merge grant, so the refusal must
+    #     be the PR check, never the grant teaching (probe-46's half).
+    let mg = (door ['run' 'merge' $target '--server' $sock])
+    if $mg.exit_code == 0 {
+        fail 'the PR-less target MERGED — the merge door lost its PR check \(a PR-less packet must park, never merge\)'
+    }
+    let mg_err = (($mg.stderr | str trim) + ' ' + ($mg.stdout | str trim))
+    if not ($mg_err | str contains 'merge_no_pull_request') {
+        fail $"the merge door refused, but NOT with merge_no_pull_request \(the grant teaching or another refusal leaked in\): ($mg_err | str substring 0..240)"
+    }
+    print 'merge door: refused 409 merge_no_pull_request — the PR-less packet parks, nothing merges'
 
     # 5. grammar: --requires on the queue's OWN field is the teaching
     # refusal
