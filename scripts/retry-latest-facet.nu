@@ -2,6 +2,11 @@
 # self-sufficient since the bench adapter library (arch review 2026-11-21):
 # server/auth-header/$FABRO come from scripts/lib/bench.nu — no sourcing
 # driver supplies context under the table anymore.
+#
+# The specimen create is cold-cook-tolerant (work#1988): it is the
+# drive's FIRST toolchain create, and on a fresh `just up` stack its
+# server-side cook outruns the CLI's 30s request budget — the tolerant
+# lifecycle adopts the landed run instead of wasting the drive.
 use lib/bench.nu *
 #
 # a faulty workflow tip fails a run, the fix lands ON THE SAME BRANCH
@@ -68,7 +73,13 @@ def specimen-run [bench_id: string]: nothing -> string {
     ]
     # run-lifecycle fails loudly on create/start trouble — the old silent
     # `let _ =` start/wait would hang the facet on a refused start instead.
-    let driven = (run-lifecycle $create_args --what 'retry-latest facet: specimen')
+    # The cold-tolerant shape (work#1988): a create that timed out on the
+    # fresh stack's first toolchain cook adopts the landed run by the
+    # bench label and waits the cook out; every other create failure
+    # stays loud.
+    let driven = (run-lifecycle-cold-tolerant $create_args
+        --what 'retry-latest facet: specimen'
+        --label $"bench=($bench_id)")
     $driven.run_id
 }
 
