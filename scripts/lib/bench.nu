@@ -9,9 +9,9 @@
 # fix reaches every caller.
 #
 # Interface: server · assert-local-server · auth-header · fail ·
-#   gh-pr-normalize · gh-pr-list · run-create · run-start · run-wait ·
-#   run-lifecycle · run-lifecycle-cold-tolerant · is-cold-create-timeout ·
-#   events-page · land-pr · const FABRO
+#   stream-tail · gh-pr-normalize · gh-pr-list · run-create · run-start ·
+#   run-wait · run-lifecycle · run-lifecycle-cold-tolerant ·
+#   is-cold-create-timeout · events-page · land-pr · const FABRO
 
 # Runplace-agnostic: the server comes from FABRO_SERVER (the bench-wide
 # convention, same as run-mini.nu); unset defaults to the local dev stack.
@@ -51,6 +51,15 @@ export def auth-header []: nothing -> record {
 export def fail [msg: string, tag: string = 'BENCH']: nothing -> nothing {
     print -e $"╔══ ($tag) ALARM: ($msg) ══╗"
     exit 1
+}
+
+# The failure-message stderr window (work#1988): the LAST lines of a captured
+# stream carry the decisive error (the CLI's timeout verdict), while the first
+# lines are often an unrelated banner (the project.toml admission WARNING) —
+# the fork.49 window prep lost a diagnosis round to exactly that. Trim, then
+# keep the tail within the same 200-character budget the old head window used.
+export def stream-tail [text: string]: nothing -> string {
+    $text | str trim | str substring (-200)..
 }
 
 # gh's pr list shape drifts between builds: some answer a bare record for
@@ -156,7 +165,7 @@ def start-and-wait [run_id: string, --what: string = 'run', --already-started]: 
     if not $already_started {
         let started = (run-start $run_id)
         if $started.exit_code != 0 {
-            fail $"($what) start failed: ($started.stderr | str substring 0..200)"
+            fail $"($what) start failed: (stream-tail $started.stderr)"
         }
     }
     let waited = (run-wait $run_id)
@@ -185,7 +194,7 @@ export def is-cold-create-timeout [stderr: string]: nothing -> bool {
 export def run-lifecycle [args: list<string>, --what: string = 'run']: nothing -> record {
     let created = (run-create $args --what $what)
     if $created.exit_code != 0 {
-        fail $"($what) create failed: ($created.stderr | str substring 0..200)"
+        fail $"($what) create failed: (stream-tail $created.stderr)"
     }
     if ($created.run_id | is-empty) {
         fail $"($what) create answered no id: ($created.stdout | str substring 0..200)"
@@ -218,7 +227,7 @@ export def run-lifecycle-cold-tolerant [
 ]: nothing -> record {
     let created = (run-create $args --what $what)
     if $created.exit_code != 0 and (not (is-cold-create-timeout $created.stderr)) {
-        fail $"($what) create failed: ($created.stderr | str substring 0..200)"
+        fail $"($what) create failed: (stream-tail $created.stderr)"
     }
     if $created.exit_code == 0 {
         if ($created.run_id | is-empty) {
@@ -278,7 +287,7 @@ def adopt-cold-run [
         sleep 10sec
     }
     if not $warm {
-        fail $"($what) run ($run_id) never became startable within ($warm_budget_secs)s — the toolchain cook looks wedged: ($last.stderr | str substring 0..200)"
+        fail $"($what) run ($run_id) never became startable within ($warm_budget_secs)s — the toolchain cook looks wedged: (stream-tail $last.stderr)"
     }
     $run_id
 }
