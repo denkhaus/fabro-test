@@ -15,10 +15,15 @@ repository = "fabro-test"
 # probe-62 (denkhaus/work#2167): this workflow's runs write verdicts on
 # the `merge` field (the declaration is the allowlist, ADR-0052) — the
 # writer marks a terminal scratch run merge=enabled and reads the
-# merger's worklists. NOT declared: the merge door's own grant — the
-# facet marks verdicts, it never merges (one door, one write).
+# merger's worklists. The merge door's own grant is declared so the
+# worklist leg can drive the door PAST the grant check onto the
+# PR-less packet's refusal (409 merge_no_pull_request — probe-46's
+# pattern): the queue lists, the door refuses, the packet parks. The
+# door itself writes no verdict (one door, one write) and the
+# PR-less target can never merge.
 [run.grants]
 verdict_fields = ["merge"]
+merge = true
 
 # The run-tools family the targets stage drives (probe-04's pattern):
 # without this run-level switch the x.fabro_tools node attribute names
