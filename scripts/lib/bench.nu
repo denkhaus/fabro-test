@@ -10,7 +10,8 @@
 #
 # Interface: server · assert-local-server · auth-header · fail ·
 #   gh-pr-normalize · gh-pr-list · run-create · run-start · run-wait ·
-#   run-lifecycle · events-page · land-pr · const FABRO
+#   run-lifecycle · run-lifecycle-cold-tolerant · is-cold-create-timeout ·
+#   events-page · land-pr · const FABRO
 
 # Runplace-agnostic: the server comes from FABRO_SERVER (the bench-wide
 # convention, same as run-mini.nu); unset defaults to the local dev stack.
@@ -144,10 +145,43 @@ export def run-wait-park [run_id: string, --budget-secs: int = 1800]: nothing ->
     $result
 }
 
-# The tight triplet: create -> start -> wait. Fails loudly on create and
-# start trouble (the satellite's old silent `let _ =` start would hang the
-# facet on a refused start instead); the terminal wait result rides back
-# for the caller to judge.
+# The start->wait back half shared by both lifecycles: loud on start
+# trouble and on the wait-budget abort (the satellite's old silent
+# `let _ =` start would hang the facet on a refused start instead); the
+# terminal wait result rides back for the caller to judge. The cold
+# adopt passes --already-started: its first ACCEPTED start already
+# started the run, and a second start on a running run must never be
+# asked for.
+def start-and-wait [run_id: string, --what: string = 'run', --already-started]: nothing -> record {
+    if not $already_started {
+        let started = (run-start $run_id)
+        if $started.exit_code != 0 {
+            fail $"($what) start failed: ($started.stderr | str substring 0..200)"
+        }
+    }
+    let waited = (run-wait $run_id)
+    if $waited.exit_code == 124 {
+        # The hard per-run deadline fired (the 2026-11-22 hang
+        # directive): a hung run aborts the invoking suite loudly —
+        # fail here and the whole bench exits red, never frozen.
+        fail $"($what) SUITE ABORT — run ($run_id) exceeded the 30-minute wait budget; a hung run fails the bench loudly, never freezes the gate"
+    }
+    { run_id: $run_id, waited: $waited }
+}
+
+# The cold-create-timeout signature (work#1988): the fabro client's
+# request-budget bail — `server request timed out after 30s` on the CLI's
+# 30s create budget. ONLY that phrase opens the tolerance door: auth
+# refusals, admission denials and connection trouble never carry it, so
+# real create errors keep failing loudly. Pure helper, fixture-tested in
+# tests/test-bench-lib.nu.
+export def is-cold-create-timeout [stderr: string]: nothing -> bool {
+    $stderr | str contains 'server request timed out after'
+}
+
+# The tight triplet: create -> start -> wait. Fails loudly on create
+# trouble; the start/wait back half is start-and-wait below. The
+# terminal wait result rides back for the caller to judge.
 export def run-lifecycle [args: list<string>, --what: string = 'run']: nothing -> record {
     let created = (run-create $args --what $what)
     if $created.exit_code != 0 {
@@ -156,18 +190,97 @@ export def run-lifecycle [args: list<string>, --what: string = 'run']: nothing -
     if ($created.run_id | is-empty) {
         fail $"($what) create answered no id: ($created.stdout | str substring 0..200)"
     }
-    let started = (run-start $created.run_id)
-    if $started.exit_code != 0 {
-        fail $"($what) start failed: ($started.stderr | str substring 0..200)"
+    start-and-wait $created.run_id --what $what
+}
+
+# The cold-cook-tolerant lifecycle (work#1988): the FIRST toolchain
+# create on a fresh `just up` stack cooks the toolchain image server-side
+# (ADR-0042: the engine builds it at run initialization from the checkout
+# itself) and outruns the CLI's 30s request budget — the create times out
+# client-side while the cook continues server-side, and the run still
+# lands on the board (observed 2026-11-27 and 2026-12-06, one full green
+# table wasted each time). Plain run-lifecycle would `fail` on that
+# create and abort the whole drive. This variant: a create answer with a
+# run id proceeds exactly like run-lifecycle; the cold-timeout signature
+# adopts the landed run by its bench label and waits the cook out by
+# start-retrying (the first ACCEPTED start is the warm signal — the run
+# refuses start while the create handler is still initializing); every
+# other create failure keeps the plain loud fail. A timed-out create
+# whose run never appears, and a run that never becomes startable, fail
+# loudly on their own budgets: this tolerates the cold first cook,
+# never a wedged server.
+export def run-lifecycle-cold-tolerant [
+    args: list<string>,
+    --what: string = 'run',
+    --label: string = ''
+    --find-budget-secs: int = 120
+    --warm-budget-secs: int = 900
+]: nothing -> record {
+    let created = (run-create $args --what $what)
+    if $created.exit_code != 0 and (not (is-cold-create-timeout $created.stderr)) {
+        fail $"($what) create failed: ($created.stderr | str substring 0..200)"
     }
-    let waited = (run-wait $created.run_id)
-    if $waited.exit_code == 124 {
-        # The hard per-run deadline fired (the 2026-11-22 hang
-        # directive): a hung run aborts the invoking suite loudly —
-        # fail here and the whole bench exits red, never frozen.
-        fail $"($what) SUITE ABORT — run ($created.run_id) exceeded the 30-minute wait budget; a hung run fails the bench loudly, never freezes the gate"
+    if $created.exit_code == 0 {
+        if ($created.run_id | is-empty) {
+            fail $"($what) create answered no id: ($created.stdout | str substring 0..200)"
+        }
+        start-and-wait $created.run_id --what $what
+    } else {
+        # The cold-cook door: adopt the landed run and wait the cook out
+        # — the adopt's first accepted start already started the run, so
+        # the back half skips its own start.
+        let run_id = (adopt-cold-run $label --what $what --find-budget-secs $find_budget_secs --warm-budget-secs $warm_budget_secs)
+        start-and-wait $run_id --what $what --already-started
     }
-    { run_id: $created.run_id, waited: $waited }
+}
+
+# The cold-cook adopt: find the run the timed-out create landed
+# server-side (ps answers newest first; the bench id stamps a unique
+# label per drive round), then retry the start until the cook is done.
+def adopt-cold-run [
+    label: string,
+    --what: string = 'run',
+    --find-budget-secs: int = 120,
+    --warm-budget-secs: int = 900,
+]: nothing -> string {
+    if ($label | is-empty) {
+        fail $"($what) create timed out on the cold toolchain cook but no --label was given to find the landed run — pass the bench label"
+    }
+    # The run record lands before the cook starts, so it shows on the
+    # board within seconds; the budget only rides a slower server.
+    let find_deadline = ((date now) | into int) + ($find_budget_secs * 1_000_000_000)
+    mut run_id = ''
+    while ((date now) | into int) < $find_deadline {
+        let hits = (^$FABRO ps -a --json --server (server)
+            | from json
+            | where {|run| $run | get -o labels | default [] | any {|l| $l == $label}})
+        if ($hits | is-not-empty) {
+            $run_id = ($hits | first | get run_id)
+            break
+        }
+        sleep 5sec
+    }
+    if ($run_id | is-empty) {
+        fail $"($what) create timed out on the cold toolchain cook and no run carries ($label) after ($find_budget_secs)s — nothing to adopt; refusing to guess"
+    }
+    # Start-retry until warm: the start refuses while the create handler
+    # is still initializing; the first accepted start hands over to
+    # start-and-wait, whose own 30-minute wait budget takes over there.
+    let warm_deadline = ((date now) | into int) + ($warm_budget_secs * 1_000_000_000)
+    mut warm = false
+    mut last = {exit_code: 1, stdout: '', stderr: ''}
+    while ((date now) | into int) < $warm_deadline {
+        $last = (run-start $run_id)
+        if $last.exit_code == 0 {
+            $warm = true
+            break
+        }
+        sleep 10sec
+    }
+    if not $warm {
+        fail $"($what) run ($run_id) never became startable within ($warm_budget_secs)s — the toolchain cook looks wedged: ($last.stderr | str substring 0..200)"
+    }
+    $run_id
 }
 
 # The events walk: the stream exceeds one page (the mini's stream carried
