@@ -41,10 +41,24 @@ def door [argv: list<string>]: nothing -> any {
 # --server on the sandbox pin).
 def claim-of [sock: string, target: string]: nothing -> any {
     let c = (door ['work' '--server' $sock 'claims' '--project' 'fabro-proof' '--json'])
-    if $c.exit_code != 0 { return null }
-    let parsed = (try { $c.stdout | from json } catch { null })
-    if ($parsed | describe) != 'list<any>' { return null }
-    $parsed | where {|claim| (($claim | get -o runId | default '') == $target) } | first | default null
+    if $c.exit_code != 0 {
+        print -e $"probe-64 claims door refused \(exit ($c.exit_code)\): ($c.stderr | str trim | str substring 0..200)"
+        return null
+    }
+    let parsed = (try { $c.stdout | from json } catch {
+        print -e $"probe-64 claims read: unparseable json: ($c.stdout | str substring 0..160)"
+        null
+    })
+    if ($parsed | describe) != 'list<any>' {
+        print -e $"probe-64 claims read: shape is ($parsed | describe), not a list — head: ($c.stdout | str substring 0..160)"
+        return null
+    }
+    let matches = ($parsed | where {|claim| (($claim | get -o runId | default '') == $target) })
+    if ($matches | is-empty) {
+        let keys = ($parsed | first | default {} | columns | str join ',')
+        print -e $"probe-64 claims read: ($parsed | length) live claim\(s\), none matches runId=($target) — first claim's wire keys: ($keys)"
+    }
+    $matches | first | default null
 }
 
 def main []: nothing -> nothing {
