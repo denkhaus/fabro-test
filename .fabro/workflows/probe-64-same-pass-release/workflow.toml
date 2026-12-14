@@ -19,7 +19,7 @@ repository = "fabro-test"
 # release arms run regardless of tracker availability — the dark-forge
 # posture, PR #964).
 [run.grants]
-verdict_fields = ["closable"]
+verdict_fields = ["closable", "merge"]
 
 # The run-tools family the targets stage drives (probe-04's pattern):
 # without this run-level switch the x.fabro_tools node attribute names

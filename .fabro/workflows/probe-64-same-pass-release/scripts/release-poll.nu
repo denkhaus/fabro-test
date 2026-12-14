@@ -2,12 +2,16 @@
 # probe-64 (denkhaus/work#2167/#2168, fabro PRs #962/#964): the
 # SAME-PASS release poll. The state under test: a TERMINAL run still
 # holding its claim (run ends are claim-blind, work#1774's
-# hold-until-adjudication) gets a `closable=refused` verdict from this
+# hold-until-adjudication) gets a `merge=refused` verdict from this
 # run's writer (the declaration is the allowlist), and the reconciler's
 # acceptance-fold release arm releases the claim IN THE SAME PASS —
 # store-side, regardless of tracker availability (the dark-forge
 # posture, PR #964; pre-#962 the release lagged a pass behind the
 # verdict). PASS_INTERVAL is 30s (the reconciler's declared heartbeat).
+# The field is MERGE, not closable: the landed acceptance fold releases
+# only on MergeRefused/ClosedUnlanded — a refused closable deliberately
+# holds the claim for the adjudicator (pinned by test), so a closable
+# refusal can never drive this arm.
 #   1. the ledger carries the target's claim (held post-terminal);
 #   2. this run marks the target closable=refused;
 #   3. the claim is GONE within the poll budget (5 reconciler passes).
@@ -87,9 +91,10 @@ def main []: nothing -> nothing {
     }
     print $"ledger: ($target) holds ($held | get -o itemKey | default '?') with state ($held | get -o state | default '?')"
 
-    # 2. the writer marks the target refused (the declaration's field;
-    # the transition table takes the first mark on a pending field).
-    let m = (door ['run' 'mark' $target 'closable=refused' '--json' '--server' $sock])
+    # 2. the writer marks the target refused (the declaration's MERGE
+    # field; the transition table takes the first mark on a pending
+    # field; the fold releases on MergeRefused — see the header).
+    let m = (door ['run' 'mark' $target 'merge=refused' '--json' '--server' $sock])
     if $m.exit_code != 0 {
         fail $"the refused mark failed: ($m.stderr | str trim | str substring 0..240)"
     }
