@@ -1,8 +1,12 @@
 Use the Fabro run tools in exactly this order:
 
 1. `fabro_workflow_version_create` with
-   `files_from` = `.fabro/workflows` and
+   `files_from` = `.fabro/workflows/probe-64-claim-scratch` and
    `entrypoint` = `probe-64-claim-scratch/workflow.toml`.
+   (The collection keys every file as `<dir-last-component>/<path>`: the
+   entrypoint must carry the `files_from` directory's last component as
+   its prefix — naming the scratch dir directly is the shape that
+   matches. fabro-4b29.)
    Remember the returned workflow version id.
 2. `fabro_run_create` with one run spec:
    `workflow_version_id` = the id from step 1,
