@@ -85,7 +85,7 @@ def main []: nothing -> nothing {
     if $held == null {
         fail $"the target ($target) holds no claim on the ledger — the p1 target was not granted, or the claim released early \(the hold-until-adjudication posture is gone\)"
     }
-    print $"ledger: ($target) holds ($held | get -o itemKey | default '?') (state ($held | get -o state | default '?'))"
+    print $"ledger: ($target) holds ($held | get -o itemKey | default '?') with state ($held | get -o state | default '?')"
 
     # 2. the writer marks the target refused (the declaration's field;
     # the transition table takes the first mark on a pending field).
