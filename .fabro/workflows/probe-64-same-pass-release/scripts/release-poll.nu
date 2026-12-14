@@ -49,8 +49,12 @@ def claim-of [sock: string, target: string]: nothing -> any {
         print -e $"probe-64 claims read: unparseable json: ($c.stdout | str substring 0..160)"
         null
     })
-    if ($parsed | describe) != 'list<any>' {
-        print -e $"probe-64 claims read: shape is ($parsed | describe), not a list — head: ($c.stdout | str substring 0..160)"
+    let kind = ($parsed | describe)
+    # nu parses a JSON array of homogeneous records as a `table`, a ragged
+    # or empty one as a `list` — both are the claims array; only a record
+    # (the wrapped {data: ...} shape) is the drift the guard refuses.
+    if ($kind | is-not-empty) and ($kind !~ '^(list|table)') {
+        print -e $"probe-64 claims read: shape is ($kind), not a claims array — head: ($c.stdout | str substring 0..160)"
         return null
     }
     let matches = ($parsed | where {|claim| (($claim | get -o runId | default '') == $target) })
